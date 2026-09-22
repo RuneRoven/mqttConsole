@@ -56,18 +56,71 @@ void PayloadRing::resize(size_t newCap) {
     m_size     = copyCount;
     m_head     = copyCount % newCap;
 }
+static std::string prettyPrintJson(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size() * 2);
+    int indent = 0;
+    bool inStr = false;
+    bool escape = false;
+
+    auto newline = [&]() {
+        out += '\n';
+        out.append(indent * 2, ' ');
+    };
+
+    for (size_t i = 0; i < raw.size(); i++) {
+        char c = raw[i];
+        if (escape) { out += c; escape = false; continue; }
+        if (inStr) {
+            out += c;
+            if (c == '\\') escape = true;
+            else if (c == '"') inStr = false;
+            continue;
+        }
+        switch (c) {
+            case '"':
+                out += c; inStr = true;
+                break;
+            case '{': case '[': {
+                out += c;
+                size_t j = i + 1;
+                while (j < raw.size() && std::isspace((unsigned char)raw[j])) j++;
+                if (j < raw.size() && (raw[j] == '}' || raw[j] == ']')) break; // empty {}/[]
+                indent++;
+                newline();
+                break;
+            }
+            case '}': case ']':
+                if (!out.empty() && (out.back() == '{' || out.back() == '[')) {
+                    out += c;   // just closed an empty container
+                    break;
+                }
+                indent--;
+                newline();
+                out += c;
+                break;
+            case ',':
+                out += c;
+                newline();
+                break;
+            case ':':
+                out += ':'; out += ' ';
+                break;
+            case ' ': case '\t': case '\r': case '\n':
+                break;   // drop existing whitespace, we control it ourselves
+            default:
+                out += c;
+                break;
+        }
+    }
+    return out;
+}
+
 std::vector<std::string> UI::formatPayload(const std::string& raw) {
-    glz::generic j;              // was: glz::json_t j;
+    glz::generic j;
     auto ec = glz::read_json(j, raw);
 
-    std::string text;
-    if (ec) {
-        text = raw;
-    } else {
-        constexpr auto opts = glz::opts{.prettify = true};
-        auto out = glz::write<opts>(j);
-        text = out ? *out : raw;
-    }
+    std::string text = ec ? raw : prettyPrintJson(raw);
 
     std::vector<std::string> lines;
     std::istringstream ss(text);
@@ -252,24 +305,28 @@ void UI::drawPayload() {
 
     const int col = 1;
     const int maxRows = m_rightWindowHeight - 1;
-    const int maxCols = m_rightWindowWidth - col - 1;   // adjust to your actual member name
+    const int maxCols = m_rightWindowWidth - col - 1;
     if (maxRows <= 0 || maxCols <= 0) return;
 
     auto drawLines = [&](const auto& lines) {
-        for (int row = 0; row < maxRows; row++) {
-            if ((size_t)row >= lines.size()) break;
-            mvwaddnstr(m_rightWin, row, col, lines[row].c_str(), maxCols);
+        int displayRow = 0;
+        for (size_t i = 0; i < lines.size() && displayRow < maxRows; i++) {
+            const std::string& line = lines[i];
+            if (line.empty()) { displayRow++; continue; }
+            size_t pos = 0;
+            while (pos < line.size() && displayRow < maxRows) {
+                size_t chunkLen = std::min((size_t)maxCols, line.size() - pos);
+                mvwaddnstr(m_rightWin, displayRow, col, line.c_str() + pos, (int)chunkLen);
+                displayRow++;
+                pos += chunkLen;
+            }
         }
     };
 
-    if (m_selectedNode->log) {
-        drawLines(*m_selectedNode->log);
-    } else if (!m_selectedNode->payload.empty()) {
-        if (!m_selectedNode->payloadParsed) {
-            m_selectedNode->payloadLines = formatPayload(m_selectedNode->payload);
-            m_selectedNode->payloadParsed = true;
-        }
-        drawLines(m_selectedNode->payloadLines);
+    if (!m_selectedNode->payload.empty()) {
+        drawLines(m_selectedNode->payloadLines);   // pretty-printed latest value
+    } else if (m_selectedNode->log) {
+        drawLines(*m_selectedNode->log);           // fallback: raw history
     }
 }
 /*
@@ -667,7 +724,8 @@ void UI::addPayload(TopicNode* node, const std::string& value) {
         node->log = std::make_unique<PayloadRing>(g_maxLogSize);
     if (node->log->capacity() != g_maxLogSize)
         node->log->resize(g_maxLogSize);
-    node->log->push(value);
+    node->log->push(value); // keep raw history as-is
+    node->payloadLines = formatPayload(value);   // pretty version of the latest payload
 }
 void UI::collapseTopics() {
     if (!m_topicTree) return;
