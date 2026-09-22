@@ -3,3 +3,6 @@ compile_commands.json
 .github/
 .vscode/
 mqtt_console
+.notes
+.last_build_dir
+.clangd

@@ -1,16 +1,16 @@
 #include "ui.h"
-#include <fstream>
 #include <chrono>
+#include <string>
 #include <thread>
 #include <cmd.h>
 #include <cstdlib> // for system()
+#include <glaze/glaze.hpp>
+#include <sstream>
 inline size_t g_maxLogSize = 10;
 PayloadRing::PayloadRing(size_t cap)
-    : m_capacity(cap), m_buffer(cap), m_head(0), m_size(0)
-{
+    : m_capacity(cap), m_buffer(cap), m_head(0), m_size(0) {
 }
-void PayloadRing::push(const std::string& value)
-{
+void PayloadRing::push(const std::string& value){
     if (m_capacity == 0) return;
 
     // compute index of previous stored item
@@ -36,16 +36,13 @@ const std::string& PayloadRing::operator[](size_t index) const {
     return m_buffer[physicalIndex];
 }
 
-size_t PayloadRing::size() const
-{
+size_t PayloadRing::size() const {
     return m_size;
 }
-size_t PayloadRing::capacity() const
-{
+size_t PayloadRing::capacity() const{
     return m_capacity;
 }
-void PayloadRing::resize(size_t newCap)
-{
+void PayloadRing::resize(size_t newCap) {
     if (newCap == m_capacity) return;
 
     std::vector<std::string> newBuf(newCap);
@@ -59,12 +56,32 @@ void PayloadRing::resize(size_t newCap)
     m_size     = copyCount;
     m_head     = copyCount % newCap;
 }
+std::vector<std::string> UI::formatPayload(const std::string& raw) {
+    glz::generic j;              // was: glz::json_t j;
+    auto ec = glz::read_json(j, raw);
 
-UI::UI(cmd::CommandQueue& uiToMqttQueue, cmd::CommandQueue& mqttToUiQueue, SharedData& sharedData) 
-    : m_uiToMqttQueue(uiToMqttQueue), 
+    std::string text;
+    if (ec) {
+        text = raw;
+    } else {
+        constexpr auto opts = glz::opts{.prettify = true};
+        auto out = glz::write<opts>(j);
+        text = out ? *out : raw;
+    }
+
+    std::vector<std::string> lines;
+    std::istringstream ss(text);
+    std::string line;
+    while (std::getline(ss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+UI::UI(cmd::CommandQueue& uiToMqttQueue, cmd::CommandQueue& mqttToUiQueue, SharedData& sharedData)
+    : m_uiToMqttQueue(uiToMqttQueue),
     m_mqttToUiQueue(mqttToUiQueue),
-    m_sharedData(sharedData)
-{
+    m_sharedData(sharedData) {
     // initialize ncurses
     initscr();
     cbreak();
@@ -110,13 +127,20 @@ void UI::drawTitles(){
         mvwprintw(m_topWin, 0, 2, " Disconnected");
     }
     mvwprintw(m_leftWinParent, 0, 2, " Topics ");
-    mvwprintw(m_rightWinParent, 0, 2, " Messages ");  
+    mvwprintw(m_rightWinParent, 0, 2, " Messages ");
     if (m_pause){
         wattron(m_rightWinParent, A_REVERSE);
         wattron(m_rightWinParent, A_BLINK);
-        mvwprintw(m_rightWinParent, 0, 18, "PAUSED");  
+        mvwprintw(m_rightWinParent, 0, 18, "PAUSED");
         wattroff(m_rightWinParent, A_BLINK);
         wattroff(m_rightWinParent, A_REVERSE);
+    }
+    if (m_searchActive){
+        wattron(m_leftWinParent, A_REVERSE);
+        wattron(m_leftWinParent, A_BLINK);
+        mvwprintw(m_leftWinParent, 0, 10, "Searching");
+        wattroff(m_leftWinParent, A_BLINK);
+        wattroff(m_leftWinParent, A_REVERSE);
     }
     switch (m_selectedWindow)
     {
@@ -187,17 +211,26 @@ void UI::drawTopicNode(TopicNode* node, int& row, int depth = 0) {
         std::string indent(depth * 2, ' '); // 2 spaces per depth
         std::string symbol = node->children.empty() ? " " : (node->expanded ? "-" : "+");
         node->rowNr = row;
+
         if (row == m_selectedRow){
             node->selected = true;
             m_selectedNode = node;
         } else {
             node->selected = false;
         }
+
         if (node->selected)
             wattron(m_leftWin, A_REVERSE);
         mvwprintw(m_leftWin, displayRow, 2, "%s%s %s", indent.c_str(), symbol.c_str(), node->name.c_str());
         if (node->selected)
             wattroff(m_leftWin, A_REVERSE);
+        if (m_searchActive) {
+            if (node->searchStart != -1) {
+                wattron(m_leftWin, A_REVERSE);
+                mvwprintw(m_leftWin, displayRow, 4 + node->searchStart + indent.length(), "%s", node->name.substr(node->searchStart, node->searchEnd).c_str());
+                wattroff(m_leftWin, A_REVERSE);
+            }
+        }
     }
     row++;
     m_numberOfVisibleRows = row;
@@ -217,7 +250,33 @@ void UI::collapseAllChildren(TopicNode* node) {
 void UI::drawPayload() {
     if (!m_selectedNode) return;
 
-    int row = 0; 
+    const int col = 1;
+    const int maxRows = m_rightWindowHeight - 1;
+    const int maxCols = m_rightWindowWidth - col - 1;   // adjust to your actual member name
+    if (maxRows <= 0 || maxCols <= 0) return;
+
+    auto drawLines = [&](const auto& lines) {
+        for (int row = 0; row < maxRows; row++) {
+            if ((size_t)row >= lines.size()) break;
+            mvwaddnstr(m_rightWin, row, col, lines[row].c_str(), maxCols);
+        }
+    };
+
+    if (m_selectedNode->log) {
+        drawLines(*m_selectedNode->log);
+    } else if (!m_selectedNode->payload.empty()) {
+        if (!m_selectedNode->payloadParsed) {
+            m_selectedNode->payloadLines = formatPayload(m_selectedNode->payload);
+            m_selectedNode->payloadParsed = true;
+        }
+        drawLines(m_selectedNode->payloadLines);
+    }
+}
+/*
+void UI::drawPayload() {
+    if (!m_selectedNode) return;
+
+    int row = 0;
     int col = 1;
 
     if (m_selectedNode->log) {
@@ -228,8 +287,9 @@ void UI::drawPayload() {
     } else if (!m_selectedNode->payload.empty()) {
         mvwprintw(m_rightWin, row++, col, "%s", m_selectedNode->payload.c_str());
     }
-    
+
 }
+*/
 
 void UI::drawTopics(){
     int row = 0;
@@ -239,7 +299,7 @@ void UI::drawUI() {
     getmaxyx(stdscr, m_screenHeight, m_screenWidth);
     int leftw = std::max(20, m_screenWidth / 4);
     int desiredTopHeight = 5;
-    
+
     // resize top/left/right windows to match current terminal size
     if (m_topWin) {
         wresize(m_topWin, desiredTopHeight, m_screenWidth);
@@ -262,7 +322,7 @@ void UI::drawUI() {
         wresize(m_rightWin, m_rightWindowParentHeight - m_childScreenOffset*2, m_rightWindowParentWidth - m_childScreenOffset*2);
         mvwin(m_rightWin, desiredTopHeight+m_childScreenOffset, leftw+m_childScreenOffset);
     }
-   
+
     // windows
     werase(m_topWin);
     werase(m_leftWinParent);
@@ -272,14 +332,14 @@ void UI::drawUI() {
     box(m_topWin, 0, 0);
     box(m_leftWinParent, 0, 0);
     box(m_rightWinParent, 0, 0);
-    
+
     // title
     drawTitles();
     drawTopControls();
     drawTopics();
     if (!m_pause){
         drawPayload();
-    } 
+    }
     wrefresh(m_topWin);
     wrefresh(m_leftWinParent);
     wrefresh(m_leftWin);
@@ -290,7 +350,7 @@ void UI::drawUI() {
     getmaxyx(m_leftWin, m_leftWindowHeight, m_leftWindowWidth);
     getmaxyx(m_topWin, m_topWindowHeight, m_topWindowWidth);
     getmaxyx(m_rightWinParent, m_rightWindowParentHeight, m_rightWindowParentWidth);
-    getmaxyx(m_rightWin, m_rightWindowHeight, m_rightWindowWidth); 
+    getmaxyx(m_rightWin, m_rightWindowHeight, m_rightWindowWidth);
 }
 void UI::displayError(const std::string& msg) {
     // Create a 2-row popup window
@@ -314,27 +374,36 @@ void UI::displayError(const std::string& msg) {
         // wait
     }
 }
-bool UI::editSettings(std::string& title, std::string& editStr, bool numeric) {
+bool UI::stringInputPopup(std::string& title, std::string& editStr, bool numeric) {
     // Create a 2-row popup window
     int pH = 3; // Fixed height
     int pW = std::min(m_screenWidth - 4, 40); // Adjust width as needed
     int pX = std::max(1, (m_screenWidth - pW) / 2); // Center horizontally
     int pY = std::max(1, (m_screenHeight - pH) / 2); // Center vertically
 
-    WINDOW* popup = newwin(pH, pW, pY, pX);
-    box(popup, 0, 0);
-    //wattron(popup, A_REVERSE);
-    mvwprintw(popup, 0, 2, " %s ", title.c_str());
-    //wattroff(popup, A_REVERSE);
-    echo(); // Enable echoing of typed characters
-    curs_set(1); // Show the cursor
-    // Clear the line inside the popup and reprint the text
-    wmove(popup, 1, 2);
-    wclrtoeol(popup); // Clear to end of line
-    mvwprintw(popup, 1, 2, "%s", editStr.c_str());
-    wrefresh(popup);
-    int ch;
     std::string newString = editStr;
+    WINDOW* popup = newwin(pH, pW, pY, pX);
+    keypad(popup, TRUE);
+    echo(); // Enable echoing of typed characters
+    auto drawPopup = [&]() {
+        werase(popup);
+        box(popup, 0, 0);
+        //wattron(popup, A_REVERSE);
+        mvwprintw(popup, 0, 2, " %s ", title.c_str());
+        //wattroff(popup, A_REVERSE);
+
+        curs_set(1); // Show the cursor
+        // Clear the line inside the popup and reprint the text
+        wmove(popup, 1, 2);
+        wclrtoeol(popup); // Clear to end of line
+        mvwprintw(popup, 1, 2, "%s", newString.c_str());
+        //wrefresh(popup);
+        wnoutrefresh(popup);
+    };
+    int ch;
+    drawPopup();
+    doupdate();
+
     while ((ch = wgetch(popup)) != 10 && ch != 27) { // Use wgetch(popup) to capture input in the popup
         if (ch == KEY_BACKSPACE || ch == 127) { // Handle backspace
             if (!newString.empty()) {
@@ -351,10 +420,17 @@ bool UI::editSettings(std::string& title, std::string& editStr, bool numeric) {
         }
 
         // Clear the line inside the popup and reprint the text
-        wmove(popup, 1, 2);
-        wclrtoeol(popup); // Clear to end of line
-        mvwprintw(popup, 1, 2, "%s", newString.c_str());
-        wrefresh(popup);
+        //wmove(popup, 1, 2);
+        //wclrtoeol(popup); // Clear to end of line
+        //mvwprintw(popup, 1, 2, "%s", newString.c_str());
+        //wrefresh(popup);
+        if (editStr == "") {
+            search(newString);
+
+        }
+        drawUI();
+        drawPopup();
+        doupdate();
     }
     noecho(); // Disable echoing
     curs_set(0); // Hide the cursor
@@ -395,77 +471,77 @@ void UI::topControlKeyHandler(int ch){
             if (m_connected){
                 cmd.topic = "__CMD";
                 cmd.message = "DISCONNECT";
-                m_uiToMqttQueue.push(cmd);  
+                m_uiToMqttQueue.push(cmd);
             }
             else
-            { 
+            {
                 cmd.topic = "__CMD";
                 cmd.message = "CONNECT";
                 m_uiToMqttQueue.push(cmd);
-            }  
+            }
             break;
         case TopControlKeys::ADDRESS:
             if (!m_connected){
-                if (editSettings(m_topControls[TopControlKeys::ADDRESS].text, m_topControls[TopControlKeys::ADDRESSSTR].text, false)){
+                if (stringInputPopup(m_topControls[TopControlKeys::ADDRESS].text, m_topControls[TopControlKeys::ADDRESSSTR].text, false)){
                     cmd.topic = "__CFG";
                     cmd.subtopic = "ADDRESS";
                     cmd.message = m_topControls[TopControlKeys::ADDRESSSTR].text;
-                    m_uiToMqttQueue.push(cmd);  
+                    m_uiToMqttQueue.push(cmd);
                 }
             }
             break;
         case TopControlKeys::PORT:
             if (!m_connected){
-                if (editSettings(m_topControls[TopControlKeys::PORT].text, m_topControls[TopControlKeys::PORTSTR].text, true)){
+                if (stringInputPopup(m_topControls[TopControlKeys::PORT].text, m_topControls[TopControlKeys::PORTSTR].text, true)){
                     cmd.topic = "__CFG";
                     cmd.subtopic = "PORT";
                     cmd.message = m_topControls[TopControlKeys::PORTSTR].text;
-                    m_uiToMqttQueue.push(cmd);  
+                    m_uiToMqttQueue.push(cmd);
                 }
             }
             break;
         case TopControlKeys::USER:
             if (!m_connected){
-                if (editSettings(m_topControls[TopControlKeys::USER].text, m_topControls[TopControlKeys::USERSTR].text, false)){
+                if (stringInputPopup(m_topControls[TopControlKeys::USER].text, m_topControls[TopControlKeys::USERSTR].text, false)){
                     cmd.topic = "__CFG";
                     cmd.subtopic = "USER";
                     cmd.message = m_topControls[TopControlKeys::USERSTR].text;
-                    m_uiToMqttQueue.push(cmd);  
+                    m_uiToMqttQueue.push(cmd);
                 }
             }
             break;
         case TopControlKeys::PASS:
             if (!m_connected){
-                if (editSettings(m_topControls[TopControlKeys::PASS].text, m_topControls[TopControlKeys::PASSSTR].text, false)){
+                if (stringInputPopup(m_topControls[TopControlKeys::PASS].text, m_topControls[TopControlKeys::PASSSTR].text, false)){
                     cmd.topic = "__CFG";
                     cmd.subtopic = "PASSWORD";
                     cmd.message = m_topControls[TopControlKeys::PASSSTR].text;
-                    m_uiToMqttQueue.push(cmd);  
+                    m_uiToMqttQueue.push(cmd);
                 }
             }
             break;
         case TopControlKeys::CLIENTID:
             if (!m_connected){
-                if (editSettings(m_topControls[TopControlKeys::CLIENTID].text, m_topControls[TopControlKeys::CLIENTIDSTR].text, false)){
+                if (stringInputPopup(m_topControls[TopControlKeys::CLIENTID].text, m_topControls[TopControlKeys::CLIENTIDSTR].text, false)){
                     cmd.topic = "__CFG";
                     cmd.subtopic = "CLIENTID";
                     cmd.message = m_topControls[TopControlKeys::CLIENTIDSTR].text;
-                    m_uiToMqttQueue.push(cmd);  
+                    m_uiToMqttQueue.push(cmd);
                 }
             }
             break;
         case TopControlKeys::LOGLIMIT:
-            editSettings(m_topControls[TopControlKeys::LOGLIMIT].text, m_topControls[TopControlKeys::LOGLIMITSTR].text, true);
+            stringInputPopup(m_topControls[TopControlKeys::LOGLIMIT].text, m_topControls[TopControlKeys::LOGLIMITSTR].text, true);
             g_maxLogSize = std::stoi( m_topControls[TopControlKeys::LOGLIMITSTR].text );
             break;
         case TopControlKeys::QUIT:
             m_running = false;
             cmd.topic = "__CMD";
             cmd.message = "QUIT";
-            m_uiToMqttQueue.push(cmd);  
+            m_uiToMqttQueue.push(cmd);
             break;
         case TopControlKeys::HELP:
-            
+
             break;
         default:
             break;
@@ -474,7 +550,7 @@ void UI::topControlKeyHandler(int ch){
     default:
         break;
     }
-   
+
 }
 void UI::leftControlKeyHandler(int ch){
     if (!m_topicTree) return;
@@ -512,7 +588,7 @@ void UI::leftControlKeyHandler(int ch){
             break;
     }
 
-    
+
 }
 void UI::rightControlKeyHandler(int ch){
     if (ch == 32)
@@ -558,19 +634,33 @@ std::vector<std::string> UI::splitTopic(const std::string& topic) {
     if (!part.empty()) parts.push_back(part);
     return parts;
 }
-void UI::search(){
+void UI::search(const std::string& searchStr){
     std::vector<const TopicNode*> results;
-    searchTree(m_topicTree.get(), "pc1", results);
+    searchTree(m_topicTree.get(), searchStr, results);
 }
-void UI::searchTree(const TopicNode* node, const std::string& term, std::vector<const TopicNode*>& results) {
-    if (!node) return;
-    if (node->fullPath.find(term) != std::string::npos)
+bool UI::searchTree(TopicNode* node, const std::string& term,
+                    std::vector<const TopicNode*>& results) {
+    if (!node) return false;
+
+    // match only this node's own name, not the full path
+    size_t pos = term.empty() ? std::string::npos : node->name.find(term);
+    bool selfMatch = pos != std::string::npos;
+
+    node->searchStart = selfMatch ? (int)pos : -1;
+    node->searchEnd   = selfMatch ? term.length() : -1;
+    if (selfMatch)
         results.push_back(node);
-    for (const auto& [_, child] : node->children)
-        searchTree(child.get(), term, results);
+
+    bool childMatch = false;
+    for (const auto& [_, child] : node->children) {
+        if (searchTree(child.get(), term, results))
+            childMatch = true;
+    }
+
+    node->expanded = childMatch;   // open only if something below me matched
+    return selfMatch || childMatch;
 }
-void UI::addPayload(TopicNode* node, const std::string& value)
-{
+void UI::addPayload(TopicNode* node, const std::string& value) {
     node->payload = value;
 
     if (!node->log)
@@ -579,7 +669,12 @@ void UI::addPayload(TopicNode* node, const std::string& value)
         node->log->resize(g_maxLogSize);
     node->log->push(value);
 }
-
+void UI::collapseTopics() {
+    if (!m_topicTree) return;
+    for (const auto& [_, child] : m_topicTree->children) {
+        child->expanded = false;
+    }
+}
 void UI::mergeTreeFromData(const std::unordered_map<std::string, std::string>& data) {
     if (!m_topicTree) {
         m_topicTree = std::make_unique<TopicNode>();
@@ -619,30 +714,58 @@ void UI::run() {
         m_sharedData.swap_buffers();
         mergeTreeFromData(m_sharedData.read());
         int ch = getch();
-        if (ch == 17 /*17 Ctrl-Q*/) { 
-            cmd::Command cmd;
-            m_running = false;
-            cmd.topic = "__CMD";
-            cmd.message = "QUIT";
-            m_uiToMqttQueue.push(cmd);  
-        } else if (ch == 9 /*TAB*/) { // cycle focus
-            if (m_selectedWindow == SelectedWindow::LEFT) m_selectedWindow = SelectedWindow::RIGHT;
-            else if (m_selectedWindow == SelectedWindow::RIGHT) m_selectedWindow = SelectedWindow::TOP;
-            else m_selectedWindow = SelectedWindow::LEFT;
+        switch (ch) {
+            case 17: // 17 Ctrl-Q
+                {
+                    cmd::Command cmd;
+                    m_running = false;
+                    cmd.topic = "__CMD";
+                    cmd.message = "QUIT";
+                    m_uiToMqttQueue.push(cmd);
+                    break;
+                }
+            case 9: // 9 TAB
+                switch (m_selectedWindow) {
+                    case SelectedWindow::LEFT:
+                        m_selectedWindow = SelectedWindow::RIGHT;
+                        break;
+                    case SelectedWindow::RIGHT:
+                        m_selectedWindow = SelectedWindow::TOP;
+                        break;
+                    case SelectedWindow::TOP:
+                        m_selectedWindow = SelectedWindow::LEFT;
+                        break;
+                }
+                break;
+            case 6: // ctrl-f
+                bool res = false;
+                std::string title = "Search";
+                std::string emptyStr = "";
+                if (!m_searchActive) {
+                    m_searchActive = true;
+                    res = stringInputPopup(title, emptyStr, false);
+                } else {
+                    m_searchActive = false;
+                }
+                break;
         }
-        if (m_selectedWindow == SelectedWindow::TOP) {
-            topControlKeyHandler(ch);
-        } else if (m_selectedWindow == SelectedWindow::LEFT) {
-            leftControlKeyHandler(ch);
-        } else if (m_selectedWindow == SelectedWindow::RIGHT) {
-            rightControlKeyHandler(ch);
+        switch (m_selectedWindow){
+            case SelectedWindow::TOP:
+                topControlKeyHandler(ch);
+                break;
+            case SelectedWindow::LEFT:
+                leftControlKeyHandler(ch);
+                break;
+            case SelectedWindow::RIGHT:
+                rightControlKeyHandler(ch);
+                break;
         }
-        drawUI();   
+        drawUI();
         cmd::Command cmd;
         if (m_mqttToUiQueue.try_pop(cmd)) {
             UI::handleCmd(cmd);
         }
-       std::this_thread::sleep_for(std::chrono::milliseconds(50)); 
+       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    
+
 }

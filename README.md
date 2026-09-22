@@ -23,6 +23,16 @@ Ctrl+Q exits the program.
 ## Dependencies
 - Eclipse Paho C++ MQTT Library
 - ncurses
+- glaze
+
+## Installation
+To install the MQTT Console Client, run the following commands:
+```bash
+./build.sh                          # builds into ./build (default)
+./build.sh /my/path                 # builds into /my/path instead
+./build.sh /my/path -DSTATIC_LINKING=ON   # custom build dir + extra cmake flags
+sudo ./install.sh                   # installs from whichever dir was last built
+```
 
 ## build with dynamic linking
 cmake -S ./ -B /buildDir/mqttConsole_build -DCMAKE_BUILD_TYPE=Debug

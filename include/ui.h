@@ -7,7 +7,7 @@
 #include <map>
 #include <vector>
 #include <string>
-#include <algorithm>
+
 class PayloadRing {
 public:
     PayloadRing(size_t cap = 0);
@@ -20,16 +20,16 @@ public:
 private:
     size_t m_capacity;
     std::vector<std::string> m_buffer;
-    size_t m_head;  
-    size_t m_size;  
+    size_t m_head;
+    size_t m_size;
 };
 
 class UI {
 public:
     UI(cmd::CommandQueue& uiToMqttQueue, cmd::CommandQueue& mqttToUiQueue, SharedData& sharedData);
     ~UI();
-    void run();  
-    
+    void run();
+
 private:
     enum SelectedWindow {TOP, LEFT, RIGHT };
     enum TopControlKeys {
@@ -78,7 +78,7 @@ private:
     bool m_pause{false};
     int m_selectedRow{0};
     int m_numberOfVisibleRows{0};
-    int m_scrollOffset{0}; 
+    int m_scrollOffset{0};
     int m_screenHeight{0};
     int m_screenWidth{0};
     int m_topWindowHeight{0};
@@ -99,26 +99,33 @@ private:
         std::string name;
         std::string fullPath;
         std::string payload;
+        int searchStart{-1};
+        int searchEnd{-1};
         bool expanded = false;
-        bool selected = false; 
+        bool selected = false;
+        std::vector<std::string> payloadLines;
+        bool payloadParsed = false;
         int rowNr = 0;
         std::map<std::string, std::unique_ptr<TopicNode>> children;
         TopicNode* parent = nullptr;
         std::unique_ptr<PayloadRing> log;
     };
-    TopicNode* m_selectedNode = nullptr; 
+    TopicNode* m_selectedNode = nullptr;
     bool m_running{true};
+    bool m_searchActive{false};
     void drawUI();
     void drawTitles();
     void drawTopics();
     void drawPayload();
     void drawTopControls();
+    void collapseTopics();
     void topControlKeyHandler(int ch);
     void leftControlKeyHandler(int ch);
     void rightControlKeyHandler(int ch);
     void displayError(const std::string& msg);
-    bool editSettings(std::string& title, std::string& editStr, bool numeric);
+    bool stringInputPopup(std::string& title, std::string& editStr, bool numeric);
     void handleCmd(const cmd::Command& cmd);
+    std::vector<std::string> formatPayload(const std::string& raw);
     //* createNewWindow(int height, int width, int starty, int startx);
     // windows for top/left/right panes
     WINDOW* m_leftWinParent{nullptr};
@@ -130,8 +137,8 @@ private:
     void collapseAllChildren(TopicNode* node);
     void drawTopicNode(TopicNode* node, int& row, int depth);
     std::vector<std::string> splitTopic(const std::string& topic);
-    void searchTree(const TopicNode* node, const std::string& term, std::vector<const TopicNode*>& results);
-    void search();
+    bool searchTree(TopicNode* node, const std::string& term, std::vector<const TopicNode*>& results);
+    void search(const std::string& searchStr);
     void addPayload(TopicNode* node, const std::string& value);
     void mergeTreeFromData(const std::unordered_map<std::string, std::string>& data);
     std::unique_ptr<TopicNode> m_topicTree;

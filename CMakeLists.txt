@@ -1,6 +1,16 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.14)
 project(mqtt_console)
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Glaze needs C++20
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Default to a Release build if the user didn't pick one, so a bare
+# `cmake /path/to/project` gives an optimized binary, not a debug one.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
 
 # Add an option to enable static linking
 option(STATIC_LINKING "Enable static linking" OFF)
@@ -119,29 +129,35 @@ target_include_directories(mqtt_console
     ${PAHO_MQTT_CPP_INCLUDE_DIRS}
 )
 
-# --- nlohmann/json ---
-find_package(nlohmann_json QUIET)
-if(NOT nlohmann_json_FOUND)
-    message(STATUS "nlohmann_json not found system-wide: Fetching via FetchContent...")
+# --- Glaze (header-only) ---
+find_package(glaze QUIET)
+if(NOT glaze_FOUND)
+    message(STATUS "glaze not found system-wide: Fetching via FetchContent...")
     FetchContent_Declare(
-        nlohmann_json
-        GIT_REPOSITORY https://github.com/nlohmann/json.git
-        GIT_TAG v3.11.2
+        glaze
+        GIT_REPOSITORY https://github.com/stephenberry/glaze.git
+        GIT_TAG v7.9.1   # pinned: v8.x+ requires CMake 3.31, which you may not have
+        GIT_SHALLOW TRUE
     )
-    FetchContent_GetProperties(nlohmann_json)
-    if(NOT nlohmann_json_POPULATED)
-        FetchContent_Populate(nlohmann_json)
-        add_subdirectory(${nlohmann_json_SOURCE_DIR} ${nlohmann_json_BINARY_DIR})
-    endif()
-    # Add the include directory for nlohmann/json
-#     target_include_directories(mqtt_console PRIVATE ${nlohmann_json_SOURCE_DIR})
-# else()
-#     # If nlohmann/json is found system-wide, include its directories
-#     target_include_directories(mqtt_console PRIVATE ${NLOHMANN_JSON_INCLUDE_DIRS})
+    FetchContent_MakeAvailable(glaze)
+else()
+    message(STATUS "glaze found system-wide")
 endif()
-if(TARGET nlohmann_json::nlohmann_json)
-    target_link_libraries(mqtt_console PRIVATE nlohmann_json::nlohmann_json)
+
+# Some toolchains (e.g. GCC 12's libstdc++) don't ship a working <format>
+# header, which Glaze otherwise includes for float formatting. Probe for it
+# and fall back to Glaze's <cstdio>-based float formatting if missing.
+include(CheckIncludeFileCXX)
+set(CMAKE_REQUIRED_FLAGS "-std=c++20")
+check_include_file_cxx("format" GLZ_HAVE_STD_FORMAT)
+unset(CMAKE_REQUIRED_FLAGS)
+if(NOT GLZ_HAVE_STD_FORMAT)
+    message(STATUS "<format> not available: telling glaze to skip std::format for floats")
+    target_compile_definitions(mqtt_console PRIVATE GLZ_USE_STD_FORMAT_FLOAT=0)
 endif()
+
+target_link_libraries(mqtt_console PRIVATE glaze::glaze)
+
 # Link libraries
 if(STATIC_LINKING)
     target_link_libraries(mqtt_console
@@ -173,3 +189,23 @@ endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/client_config.json")
     configure_file(${CMAKE_SOURCE_DIR}/client_config.json ${CMAKE_BINARY_DIR}/client_config.json COPYONLY)
 endif()
+
+# --- Install rules ---
+# Default prefix is /usr/local, so /usr/local/bin ends up on PATH on virtually
+# every Linux system already; no extra symlink is needed to "run from anywhere".
+install(TARGETS mqtt_console RUNTIME DESTINATION bin)
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/client_config.json")
+    install(FILES ${CMAKE_SOURCE_DIR}/client_config.json
+            DESTINATION share/mqtt_console)
+endif()
+
+# Optional: if you ever install the binary somewhere off-PATH (e.g. a custom
+# CMAKE_INSTALL_PREFIX like /opt/mqtt_console), uncomment this to also drop a
+# symlink into /usr/local/bin so it's reachable from anywhere regardless of
+# prefix. Requires root, same as `sudo cmake --install .` already does.
+# install(CODE "
+#     execute_process(COMMAND \${CMAKE_COMMAND} -E create_symlink
+#         \${CMAKE_INSTALL_PREFIX}/bin/mqtt_console
+#         /usr/local/bin/mqtt_console)
+# ")
