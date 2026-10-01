@@ -1,8 +1,8 @@
 #pragma once
 #include <ncurses.h>
 #undef timeout
-#include "cmd.h"
-#include "data.h"
+#include "cmd.hpp"
+#include "data.hpp"
 #include <memory>
 #include <map>
 #include <vector>

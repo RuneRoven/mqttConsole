@@ -23,7 +23,13 @@ Ctrl+Q exits the program.
 ## Dependencies
 - Eclipse Paho C++ MQTT Library
 - ncurses
-- glaze
+
+## Testing
+```bash
+rm -rf /tmp/mqttConsole_build
+bash build.sh /tmp/mqttConsole_build
+ctest --test-dir /tmp/mqttConsole_build --output-on-failure
+```
 
 ## Installation
 To install the MQTT Console Client, run the following commands:

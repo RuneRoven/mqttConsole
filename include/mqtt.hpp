@@ -1,22 +1,22 @@
 #pragma once
-#include "cmd.h"
+#include "cmd.hpp"
 #include <string>
 #include <nlohmann/json.hpp>
 #include <mqtt/client.h>
 #include <fstream>
 #include <vector>
-#include "data.h"
+#include "data.hpp"
 class MqttClient {
 public:
     MqttClient(cmd::CommandQueue& uiToMqttQueue, cmd::CommandQueue& mqttToUiQueue, SharedData& sharedData);
     ~MqttClient();
     void run();
-    
+
 private:
     bool connect(std::string& error_message);
     void disconnect();
     static std::string timestamp();
-    //void messageArrived(const std::string& topic, const std::string& payload); 
+    //void messageArrived(const std::string& topic, const std::string& payload);
     //void publish(const std::string& topic, const std::string& payload);
     //void subscribe(const std::string& topic);
     //void set_callback(mqtt::callback& cb);
@@ -66,7 +66,7 @@ private:
     bool m_cfgChanged{false};
     cmd::CommandQueue& m_uiToMqttQueue;
     cmd::CommandQueue& m_mqttToUiQueue;
-    std::unique_ptr<mqtt::client> m_client; 
+    std::unique_ptr<mqtt::client> m_client;
     SharedData& m_sharedData;
     Callback m_callback;
 };

@@ -1,11 +1,11 @@
-#include "ui.h"
+#include "ui.hpp"
 #include <chrono>
 #include <string>
 #include <thread>
-#include <cmd.h>
+#include <cmd.hpp>
 #include <cstdlib> // for system()
-#include <glaze/glaze.hpp>
 #include <sstream>
+#include <json.hpp>
 inline size_t g_maxLogSize = 10;
 PayloadRing::PayloadRing(size_t cap)
     : m_capacity(cap), m_buffer(cap), m_head(0), m_size(0) {
@@ -56,71 +56,14 @@ void PayloadRing::resize(size_t newCap) {
     m_size     = copyCount;
     m_head     = copyCount % newCap;
 }
-static std::string prettyPrintJson(const std::string& raw) {
-    std::string out;
-    out.reserve(raw.size() * 2);
-    int indent = 0;
-    bool inStr = false;
-    bool escape = false;
-
-    auto newline = [&]() {
-        out += '\n';
-        out.append(indent * 2, ' ');
-    };
-
-    for (size_t i = 0; i < raw.size(); i++) {
-        char c = raw[i];
-        if (escape) { out += c; escape = false; continue; }
-        if (inStr) {
-            out += c;
-            if (c == '\\') escape = true;
-            else if (c == '"') inStr = false;
-            continue;
-        }
-        switch (c) {
-            case '"':
-                out += c; inStr = true;
-                break;
-            case '{': case '[': {
-                out += c;
-                size_t j = i + 1;
-                while (j < raw.size() && std::isspace((unsigned char)raw[j])) j++;
-                if (j < raw.size() && (raw[j] == '}' || raw[j] == ']')) break; // empty {}/[]
-                indent++;
-                newline();
-                break;
-            }
-            case '}': case ']':
-                if (!out.empty() && (out.back() == '{' || out.back() == '[')) {
-                    out += c;   // just closed an empty container
-                    break;
-                }
-                indent--;
-                newline();
-                out += c;
-                break;
-            case ',':
-                out += c;
-                newline();
-                break;
-            case ':':
-                out += ':'; out += ' ';
-                break;
-            case ' ': case '\t': case '\r': case '\n':
-                break;   // drop existing whitespace, we control it ourselves
-            default:
-                out += c;
-                break;
-        }
-    }
-    return out;
-}
 
 std::vector<std::string> UI::formatPayload(const std::string& raw) {
-    glz::generic j;
-    auto ec = glz::read_json(j, raw);
-
-    std::string text = ec ? raw : prettyPrintJson(raw);
+    std::string text;
+    if (auto pretty = json::tryPrettyPrintJson(raw)) {
+        text = std::move(*pretty);
+    } else {
+        text = raw;
+    }
 
     std::vector<std::string> lines;
     std::istringstream ss(text);

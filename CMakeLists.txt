@@ -1,9 +1,14 @@
 cmake_minimum_required(VERSION 3.14)
 project(mqtt_console)
+
+# Lets clangd (and other tooling) see the real include paths, defines, and
+# standard version CMake actually used — without this, clangd falls back to
+# guessing and won't find headers pulled in via FetchContent.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Glaze needs C++20
-set(CMAKE_CXX_STANDARD 20)
+# nlohmann/Glaze removed: JSON pretty-printing is now hand-rolled in ui.cpp,
+# so no JSON library dependency, and C++17 is sufficient again.
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Default to a Release build if the user didn't pick one, so a bare
@@ -129,36 +134,7 @@ target_include_directories(mqtt_console
     ${PAHO_MQTT_CPP_INCLUDE_DIRS}
 )
 
-# --- Glaze (header-only) ---
-find_package(glaze QUIET)
-if(NOT glaze_FOUND)
-    message(STATUS "glaze not found system-wide: Fetching via FetchContent...")
-    FetchContent_Declare(
-        glaze
-        GIT_REPOSITORY https://github.com/stephenberry/glaze.git
-        GIT_TAG v7.9.1   # pinned: v8.x+ requires CMake 3.31, which you may not have
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(glaze)
-else()
-    message(STATUS "glaze found system-wide")
-endif()
 
-# Some toolchains (e.g. GCC 12's libstdc++) don't ship a working <format>
-# header, which Glaze otherwise includes for float formatting. Probe for it
-# and fall back to Glaze's <cstdio>-based float formatting if missing.
-include(CheckIncludeFileCXX)
-set(CMAKE_REQUIRED_FLAGS "-std=c++20")
-check_include_file_cxx("format" GLZ_HAVE_STD_FORMAT)
-unset(CMAKE_REQUIRED_FLAGS)
-if(NOT GLZ_HAVE_STD_FORMAT)
-    message(STATUS "<format> not available: telling glaze to skip std::format for floats")
-    target_compile_definitions(mqtt_console PRIVATE GLZ_USE_STD_FORMAT_FLOAT=0)
-endif()
-
-target_link_libraries(mqtt_console PRIVATE glaze::glaze)
-
-# Link libraries
 if(STATIC_LINKING)
     target_link_libraries(mqtt_console
         PRIVATE
@@ -189,6 +165,38 @@ endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/client_config.json")
     configure_file(${CMAKE_SOURCE_DIR}/client_config.json ${CMAKE_BINARY_DIR}/client_config.json COPYONLY)
 endif()
+
+# --- Tests (Catch2) ---
+enable_testing()
+
+find_package(Catch2 3 QUIET)
+if(NOT Catch2_FOUND)
+    message(STATUS "Catch2 not found system-wide: Fetching via FetchContent...")
+    FetchContent_Declare(
+        Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG v3.8.1
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(Catch2)
+else()
+    message(STATUS "Catch2 found system-wide")
+endif()
+
+add_executable(json_test tests/json_test.cpp)
+target_include_directories(json_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(json_test PRIVATE Catch2::Catch2WithMain)
+
+# Lets CTest discover each TEST_CASE as its own individually-runnable test,
+# rather than the whole binary showing up as one pass/fail unit. A system
+# install of Catch2 already wires this up via its own CMake config; only do
+# it manually when we fetched the source ourselves.
+if(NOT Catch2_FOUND)
+    list(APPEND CMAKE_MODULE_PATH ${Catch2_SOURCE_DIR}/extras)
+endif()
+include(CTest)
+include(Catch)
+catch_discover_tests(json_test)
 
 # --- Install rules ---
 # Default prefix is /usr/local, so /usr/local/bin ends up on PATH on virtually

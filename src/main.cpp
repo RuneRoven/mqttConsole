@@ -1,10 +1,10 @@
 #include <thread>
-#include "ui.h"
-#include "cmd.h"
+#include "ui.hpp"
+#include "cmd.hpp"
 #include <memory>
 #include <mqtt/client.h>
-#include "mqtt.h"
-#include "data.h"
+#include "mqtt.hpp"
+#include "data.hpp"
 
 int main() {
     cmd::CommandQueue uiToMqttQueue;
@@ -18,4 +18,3 @@ int main() {
     mqttThread.join();
     return 0;
 }
-

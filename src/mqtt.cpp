@@ -1,20 +1,20 @@
-#include "mqtt.h"
+#include "mqtt.hpp"
 #include <mqtt/client.h>
 #include <fstream>
 #include <iostream>
-#include <cmd.h>
+#include <cmd.hpp>
 #include <chrono>
 #include <iomanip>
 #include <cstdio>
 #include <ctime>
 
 
-MqttClient::MqttClient(cmd::CommandQueue& uiToMqttQueue, cmd::CommandQueue& mqttToUiQueue, SharedData& sharedData) 
-    : m_uiToMqttQueue(uiToMqttQueue), 
+MqttClient::MqttClient(cmd::CommandQueue& uiToMqttQueue, cmd::CommandQueue& mqttToUiQueue, SharedData& sharedData)
+    : m_uiToMqttQueue(uiToMqttQueue),
       m_mqttToUiQueue(mqttToUiQueue),
       m_sharedData(sharedData),
       m_callback(m_sharedData)
-{ 
+{
     m_cfg = ClientConfig::loadFromFile("client_config.json");
     createClient();
 }
@@ -62,7 +62,7 @@ std::string MqttClient::timestamp() {
     char buffer[32];
     std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S", &tm);
 
-    char result[40]; 
+    char result[40];
     std::snprintf(result, sizeof(result), "%s.%03dZ", buffer, static_cast<int>(ms));
     return std::string(result);
 }
@@ -82,7 +82,7 @@ void MqttClient::run() {
                         createClient();
                     }
                     std::string errorMessage;
-                    if (MqttClient::connect(errorMessage)) { 
+                    if (MqttClient::connect(errorMessage)) {
                         cmd::Command cmdSend;
                         cmdSend.topic = "__STATUS";
                         cmdSend.subtopic = "CONNECTED";
@@ -91,8 +91,8 @@ void MqttClient::run() {
                     } else {
                         cmd::Command cmdSend;
                         cmdSend.topic = "__STATUS";
-                        cmdSend.subtopic = "FAILED"; 
-                        cmdSend.message = errorMessage; 
+                        cmdSend.subtopic = "FAILED";
+                        cmdSend.message = errorMessage;
                         m_mqttToUiQueue.push(cmdSend);
                     }
 
@@ -119,7 +119,7 @@ void MqttClient::run() {
                     m_cfg.password = cmd.message;
                 }
             } else {
-            //m_client.publish(cmd.topic, cmd.message); 
+            //m_client.publish(cmd.topic, cmd.message);
             }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -127,7 +127,7 @@ void MqttClient::run() {
 
 }
 
-bool MqttClient::connect(std::string& errorMessage) { 
+bool MqttClient::connect(std::string& errorMessage) {
     try {
         mqtt::connect_response rsp = m_client->connect(m_connOpts);
         if (m_client->is_connected()) {
@@ -142,7 +142,7 @@ bool MqttClient::connect(std::string& errorMessage) {
             return true;
         }
     } catch (const mqtt::exception& exc) {
-        errorMessage = exc.what(); 
+        errorMessage = exc.what();
         m_connected = false;
         return false;
     }
