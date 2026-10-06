@@ -251,8 +251,8 @@ void UI::drawPayload() {
     const int maxCols = m_rightWindowWidth - col - 1;
     if (maxRows <= 0 || maxCols <= 0) return;
 
-    auto drawLines = [&](const auto& lines) {
-        int displayRow = 0;
+    auto drawLines = [&](const auto& lines, int startRow) {
+        int displayRow = startRow;
         for (size_t i = 0; i < lines.size() && displayRow < maxRows; i++) {
             const std::string& line = lines[i];
             if (line.empty()) { displayRow++; continue; }
@@ -267,30 +267,17 @@ void UI::drawPayload() {
     };
 
     if (!m_selectedNode->payload.empty()) {
-        drawLines(m_selectedNode->payloadLines);   // pretty-printed latest value
-    } else if (m_selectedNode->log) {
-        drawLines(*m_selectedNode->log);           // fallback: raw history
-    }
-}
-/*
-void UI::drawPayload() {
-    if (!m_selectedNode) return;
-
-    int row = 0;
-    int col = 1;
-
-    if (m_selectedNode->log) {
-        for (size_t i = 0; i < m_selectedNode->log->size(); i++) {
-            if (row >= m_rightWindowHeight - 1) break; // don’t overflow
-            mvwprintw(m_rightWin, row++, col, "%s", (*m_selectedNode->log)[i].c_str());
+        int startRow = 0;
+        if (!m_selectedNode->lastTimestamp.empty() && maxRows > 0) {
+            std::string header = "Last update: " + m_selectedNode->lastTimestamp;
+            mvwaddnstr(m_rightWin, 0, col, header.c_str(), maxCols);
+            startRow = 1;
         }
-    } else if (!m_selectedNode->payload.empty()) {
-        mvwprintw(m_rightWin, row++, col, "%s", m_selectedNode->payload.c_str());
+        drawLines(m_selectedNode->payloadLines, startRow);
+    } else if (m_selectedNode->log) {
+        drawLines(*m_selectedNode->log, 0);
     }
-
 }
-*/
-
 void UI::drawTopics(){
     int row = 0;
     drawTopicNode(m_topicTree.get(), row, 0);
@@ -660,15 +647,19 @@ bool UI::searchTree(TopicNode* node, const std::string& term,
     node->expanded = childMatch;   // open only if something below me matched
     return selfMatch || childMatch;
 }
-void UI::addPayload(TopicNode* node, const std::string& value) {
+void UI::addPayload(TopicNode* node, const std::string& value, const std::string& timestamp) {
     node->payload = value;
+    node->lastTimestamp = timestamp;
 
     if (!node->log)
         node->log = std::make_unique<PayloadRing>(g_maxLogSize);
     if (node->log->capacity() != g_maxLogSize)
         node->log->resize(g_maxLogSize);
-    node->log->push(value); // keep raw history as-is
-    node->payloadLines = formatPayload(value);   // pretty version of the latest payload
+
+    std::string logLine = timestamp + " :  " + value;
+    node->log->push(logLine);
+
+    node->payloadLines = formatPayload(value);
 }
 void UI::collapseTopics() {
     if (!m_topicTree) return;
@@ -676,7 +667,7 @@ void UI::collapseTopics() {
         child->expanded = false;
     }
 }
-void UI::mergeTreeFromData(const std::unordered_map<std::string, std::string>& data) {
+void UI::mergeTreeFromData(const std::unordered_map<std::string, PayloadEntry>& data) {
     if (!m_topicTree) {
         m_topicTree = std::make_unique<TopicNode>();
         m_topicTree->name = "#";
@@ -684,17 +675,15 @@ void UI::mergeTreeFromData(const std::unordered_map<std::string, std::string>& d
         m_topicTree->expanded = true;
     }
 
-    for (const auto& [topic, payload] : data) {
+    for (const auto& [topic, entry] : data) {
         auto parts = splitTopic(topic);
         TopicNode* current = m_topicTree.get();
         std::string path;
 
         for (const auto& part : parts) {
             path += "/" + part;
-
             auto it = current->children.find(part);
             if (it == current->children.end()) {
-                // Create new node if missing
                 auto node = std::make_unique<TopicNode>();
                 node->name = part;
                 node->fullPath = path;
@@ -704,8 +693,7 @@ void UI::mergeTreeFromData(const std::unordered_map<std::string, std::string>& d
             }
             current = current->children[part].get();
         }
-        UI::addPayload(current, payload);
-
+        UI::addPayload(current, entry.payload, entry.timestamp);
     }
 }
 

@@ -6,3 +6,4 @@ mqtt_console
 .notes
 .last_build_dir
 .clangd
+__cmake*

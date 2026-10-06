@@ -1,11 +1,13 @@
 #pragma once
 #include "cmd.hpp"
 #include <string>
-#include <nlohmann/json.hpp>
+#include "json.hpp"
 #include <mqtt/client.h>
 #include <fstream>
 #include <vector>
 #include "data.hpp"
+#include <sstream>
+
 class MqttClient {
 public:
     MqttClient(cmd::CommandQueue& uiToMqttQueue, cmd::CommandQueue& mqttToUiQueue, SharedData& sharedData);
@@ -27,7 +29,7 @@ private:
         Callback(SharedData& sharedData) : shared(sharedData) {}
 
         void message_arrived(mqtt::const_message_ptr msg) override {
-            shared.update(msg->get_topic(), MqttClient::timestamp() + " :  " + msg->to_string());
+            shared.update(msg->get_topic(), msg->to_string(), MqttClient::timestamp());
         }
     };
 
@@ -42,15 +44,25 @@ private:
             ClientConfig cfg;
             std::ifstream ifs(path);
             if (!ifs.is_open()) return cfg;
+            // Read the whole file into a string — parseJsonValue takes a
+            // string_view of already-loaded text, not a stream.
+            std::stringstream buffer;
+            buffer << ifs.rdbuf();
+            std::string content = buffer.str();
+
+            auto parsed = json::parseJsonValue(content);
+            if (!parsed || !parsed->isObject()) {
+                std::cerr << "Failed to parse config '" << path << "'. Using defaults.\n";
+                return cfg;
+            }
+            const json::JsonValue& j = *parsed;
             try {
-                nlohmann::json j;
-                ifs >> j;
                 if (j.contains("server")) cfg.server = j.at("server").get<std::string>();
                 if (j.contains("clientId")) cfg.clientId = j.at("clientId").get<std::string>();
                 if (j.contains("port")) cfg.port = j.at("port").get<std::string>();
                 if (j.contains("username")) cfg.username = j.at("username").get<std::string>();
                 if (j.contains("password")) cfg.password = j.at("password").get<std::string>();
-                if (j.contains("topics") && j.at("topics").is_array()) {
+                if (j.contains("topics") && j.at("topics").isArray()) {
                     cfg.topics = j.at("topics").get<std::vector<std::string>>();
                 }
             } catch (const std::exception& e) {

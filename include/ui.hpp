@@ -99,6 +99,7 @@ private:
         std::string name;
         std::string fullPath;
         std::string payload;
+        std::string lastTimestamp;
         int searchStart{-1};
         int searchEnd{-1};
         bool expanded = false;
@@ -139,7 +140,7 @@ private:
     std::vector<std::string> splitTopic(const std::string& topic);
     bool searchTree(TopicNode* node, const std::string& term, std::vector<const TopicNode*>& results);
     void search(const std::string& searchStr);
-    void addPayload(TopicNode* node, const std::string& value);
-    void mergeTreeFromData(const std::unordered_map<std::string, std::string>& data);
+    void addPayload(TopicNode* node, const std::string& value, const std::string& timestamp);
+    void mergeTreeFromData(const std::unordered_map<std::string, PayloadEntry>& data);
     std::unique_ptr<TopicNode> m_topicTree;
 };
