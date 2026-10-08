@@ -7,3 +7,4 @@ mqtt_console
 .last_build_dir
 .clangd
 __cmake*
+.zed

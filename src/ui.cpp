@@ -200,7 +200,7 @@ void UI::drawTopControls(){
 void UI::drawTopicNode(TopicNode* node, int& row, int depth = 0) {
     if (!node) return;
     //if (row >= maxRows) return; // avoid drawing off-screen
-    if (row >= m_scrollOffset && row < m_scrollOffset + m_leftWindowHeight-1) {
+    if (row >= m_scrollOffset && row < m_scrollOffset + m_leftWindowHeight) {
         // Calculate where to actually draw it on screen
         int displayRow = row - m_scrollOffset;
 
@@ -699,12 +699,18 @@ void UI::mergeTreeFromData(const std::unordered_map<std::string, PayloadEntry>& 
 
 void UI::run() {
     system("stty -ixon"); // Disable software flow control to capture Ctrl-S and Ctrl-Q
+    nodelay(stdscr, TRUE); // getch() returns ERR immediately instead of blocking
+
     while (m_running) {
         m_sharedData.swap_buffers();
         mergeTreeFromData(m_sharedData.read());
-        int ch = getch();
-        switch (ch) {
-            case 17: // 17 Ctrl-Q
+
+        // Drain every key currently queued (handles terminal autorepeat bursts
+        // from holding a key down) instead of processing just one per tick.
+        int ch;
+        while ((ch = getch()) != ERR) {
+            switch (ch) {
+                case 17: // Ctrl-Q
                 {
                     cmd::Command cmd;
                     m_running = false;
@@ -713,48 +719,56 @@ void UI::run() {
                     m_uiToMqttQueue.push(cmd);
                     break;
                 }
-            case 9: // 9 TAB
-                switch (m_selectedWindow) {
-                    case SelectedWindow::LEFT:
-                        m_selectedWindow = SelectedWindow::RIGHT;
-                        break;
-                    case SelectedWindow::RIGHT:
-                        m_selectedWindow = SelectedWindow::TOP;
-                        break;
-                    case SelectedWindow::TOP:
-                        m_selectedWindow = SelectedWindow::LEFT;
-                        break;
+                case 9: // TAB
+                    switch (m_selectedWindow) {
+                        case SelectedWindow::LEFT:
+                            m_selectedWindow = SelectedWindow::RIGHT;
+                            break;
+                        case SelectedWindow::RIGHT:
+                            m_selectedWindow = SelectedWindow::TOP;
+                            break;
+                        case SelectedWindow::TOP:
+                            m_selectedWindow = SelectedWindow::LEFT;
+                            break;
+                    }
+                    break;
+                case 6: // Ctrl-F
+                {
+                    bool res = false;
+                    std::string title = "Search";
+                    std::string emptyStr = "";
+                    if (!m_searchActive) {
+                        m_searchActive = true;
+                        res = stringInputPopup(title, emptyStr, false);
+                    } else {
+                        m_searchActive = false;
+                    }
+                    break;
                 }
-                break;
-            case 6: // ctrl-f
-                bool res = false;
-                std::string title = "Search";
-                std::string emptyStr = "";
-                if (!m_searchActive) {
-                    m_searchActive = true;
-                    res = stringInputPopup(title, emptyStr, false);
-                } else {
-                    m_searchActive = false;
-                }
-                break;
+            }
+
+            switch (m_selectedWindow) {
+                case SelectedWindow::TOP:
+                    topControlKeyHandler(ch);
+                    break;
+                case SelectedWindow::LEFT:
+                    leftControlKeyHandler(ch);
+                    break;
+                case SelectedWindow::RIGHT:
+                    rightControlKeyHandler(ch);
+                    break;
+            }
+
+            if (!m_running) break; // Ctrl-Q fired; stop draining further queued keys
         }
-        switch (m_selectedWindow){
-            case SelectedWindow::TOP:
-                topControlKeyHandler(ch);
-                break;
-            case SelectedWindow::LEFT:
-                leftControlKeyHandler(ch);
-                break;
-            case SelectedWindow::RIGHT:
-                rightControlKeyHandler(ch);
-                break;
-        }
-        drawUI();
+
+        drawUI(); // once per tick, not once per key — also now runs even with no keypress
+
         cmd::Command cmd;
         if (m_mqttToUiQueue.try_pop(cmd)) {
             UI::handleCmd(cmd);
         }
-       std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
 
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
 }

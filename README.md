@@ -31,6 +31,11 @@ bash build.sh /tmp/mqttConsole_build
 ctest --test-dir /tmp/mqttConsole_build --output-on-failure
 ```
 
+## Debug
+```bash
+bash build.sh /tmp/mqttConsole_build_debug -DCMAKE_BUILD_TYPE=Debug
+```
+
 ## Installation
 To install the MQTT Console Client, run the following commands:
 ```bash
