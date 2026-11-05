@@ -5,7 +5,7 @@ project(mqtt_console)
 # standard version CMake actually used — without this, clangd falls back to
 # guessing and won't find headers pulled in via FetchContent.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
+# set(CMAKE_CXX_CLANG_TIDY clang-tidy)
 # nlohmann/Glaze removed: JSON pretty-printing is now hand-rolled in ui.cpp,
 # so no JSON library dependency, and C++17 is sufficient again.
 set(CMAKE_CXX_STANDARD 17)
@@ -25,7 +25,7 @@ if(STATIC_LINKING)
     set(BUILD_SHARED_LIBS OFF)
     set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
     set(PAHO_BUILD_STATIC ON CACHE BOOL "Build static libraries")
-    set(CMAKE_EXE_LINKER_FLAGS "-static")  # Force static linking for the final executable
+    set(CMAKE_EXE_LINKER_FLAGS "-static")  # Force static linking
 else()
     message(STATUS "Building with dynamic linking")
 endif()
@@ -68,7 +68,9 @@ if(STATIC_LINKING)
 else()
     find_package(PahoMqttCpp QUIET)
     if(NOT PahoMqttCpp_FOUND)
-        message(STATUS "Paho MQTT C++ not found. Fetching and building from source...")
+        message(
+          STATUS "Paho MQTT C++ not found. Fetching and building from source."
+        )
         # Fetch and build Paho MQTT C++ (which includes the C library)
         FetchContent_Declare(
             paho_mqtt_cpp
@@ -89,12 +91,16 @@ else()
             )
         endif()
         # Build Paho MQTT C++ and C
-        set(PAHO_WITH_MQTT_C ON CACHE BOOL "Build Paho C library with C++ library")
+        set(
+          PAHO_WITH_MQTT_C ON CACHE BOOL "Build Paho C library with C++ lib"
+        )
         set(PAHO_BUILD_EXAMPLES OFF CACHE BOOL "Do not build Paho examples")
         if(STATIC_LINKING)
             set(PAHO_BUILD_STATIC ON CACHE BOOL "Build static libraries")
         endif()
-        add_subdirectory(${paho_mqtt_cpp_SOURCE_DIR} ${paho_mqtt_cpp_BINARY_DIR})
+        add_subdirectory(
+          ${paho_mqtt_cpp_SOURCE_DIR} ${paho_mqtt_cpp_BINARY_DIR}
+        )
         # Set variables for Paho MQTT C++
         set(PAHO_MQTT_CPP_LIBRARIES paho-mqttpp3)
         set(PAHO_MQTT_CPP_INCLUDE_DIRS ${paho_mqtt_cpp_SOURCE_DIR}/src)
@@ -107,9 +113,20 @@ endif()
 find_package(Curses REQUIRED)
 if(NOT CURSES_FOUND)
     message(WARNING "ncurses library not found. Attempting to install...")
-    execute_process(COMMAND bash -c "sudo apt update && sudo apt install -y libncurses5-dev libncursesw5-dev libncurses++-dev" RESULT_VARIABLE NCURSES_RESULT)
+    set(NCURSES_PACKES
+        "libncurses5-dev"
+        "libncursesw5-dev"
+        "libncurses++-dev"
+    )
+
+    execute_process(
+      COMMAND bash -c "sudo apt update && sudo apt install -y ${NCURSES_PACKES}"
+      RESULT_VARIABLE NCURSES_RESULT
+    )
     if(NOT NCURSES_RESULT EQUAL 0)
-        message(FATAL_ERROR "Failed to install ncurses library. Please install manually.")
+        message(
+          FATAL_ERROR "Failed to install ncurses lib. Please install manually."
+        )
     endif()
     find_package(Curses REQUIRED)
 endif()
@@ -163,7 +180,11 @@ endif()
 
 # Copy example/default config into the build directory
 if(EXISTS "${CMAKE_SOURCE_DIR}/client_config.json")
-    configure_file(${CMAKE_SOURCE_DIR}/client_config.json ${CMAKE_BINARY_DIR}/client_config.json COPYONLY)
+configure_file(
+  ${CMAKE_SOURCE_DIR}/client_config.json
+  ${CMAKE_BINARY_DIR}/client_config.json
+  COPYONLY
+)
 endif()
 
 # --- Tests (Catch2) ---

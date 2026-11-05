@@ -3,144 +3,187 @@
 #undef timeout
 #include "cmd.hpp"
 #include "data.hpp"
-#include <memory>
 #include <map>
-#include <vector>
+#include <memory>
 #include <string>
+#include <vector>
+
+#undef KEY_ENTER
+#define KEY_ENTER 10
+#define LOG_SIZE 10
+// #define WIN_TOP_HEIGHT_MIN 12
+// #define WIN_LEFT_WIDHT_MIN 20
+// #define N_TOPCONTROLS 15
 
 class PayloadRing {
 public:
-    PayloadRing(size_t cap = 0);
-    void push(const std::string& value);
-    const std::string& operator[](size_t idx) const;
-    size_t size() const;
-    size_t capacity() const;
-    void resize(size_t newCap);
+  PayloadRing(size_t cap = 0);
+  void push(const std::string &value);
+  const std::string &operator[](size_t index) const;
+  size_t size() const;
+  size_t capacity() const;
+  void resize(size_t newCap);
 
 private:
-    size_t m_capacity;
-    std::vector<std::string> m_buffer;
-    size_t m_head;
-    size_t m_size;
+  size_t m_capacity;
+  std::vector<std::string> m_buffer;
+  size_t m_head;
+  size_t m_size;
 };
 
 class UI {
 public:
-    UI(cmd::CommandQueue& uiToMqttQueue, cmd::CommandQueue& mqttToUiQueue, SharedData& sharedData);
-    ~UI();
-    void run();
+  UI(cmd::CommandQueue &uiToMqttQueue, cmd::CommandQueue &mqttToUiQueue,
+     SharedData &sharedData);
+  ~UI();
+  void run();
 
 private:
-    enum SelectedWindow {TOP, LEFT, RIGHT };
-    enum TopControlKeys {
-        CONNECT,
-        ADDRESS,
-        ADDRESSSTR,
-        PORT,
-        PORTSTR,
-        USER,
-        USERSTR,
-        PASS,
-        PASSSTR,
-        CLIENTID,
-        CLIENTIDSTR,
-        LOGLIMIT,
-        LOGLIMITSTR,
-        QUIT,
-        HELP,
-        N_CONTROLS // Always last, for counting
-    };
-    typedef struct {
-        std::string text;
-        bool selectable;
-        int y, x;
-        TopControlKeys key;
-    } TopControl;
-    TopControl m_topControls[15] = {
-        {"Connect",  true, 0, 0, TopControlKeys::CONNECT},
-        {"Address:",  true, 0, 0, TopControlKeys::ADDRESS},
-        {"localhost",  false, 0, 0, TopControlKeys::ADDRESSSTR},
-        {"Port:",  true, 0, 0, TopControlKeys::PORT},
-        {"1883",  false, 0, 0, TopControlKeys::PORTSTR},
-        {"User:",  true, 0, 0, TopControlKeys::USER},
-        {"user",  false, 0, 0, TopControlKeys::USERSTR},
-        {"Pass:",  true, 0, 0, TopControlKeys::PASS},
-        {"pass",  false, 0, 0, TopControlKeys::PASSSTR},
-        {"ClientID:",  true, 0, 0, TopControlKeys::CLIENTID},
-        {"mqtterm",  false, 0, 0, TopControlKeys::CLIENTIDSTR},
-        {"LogLimit", true, 0, 0, TopControlKeys::LOGLIMIT},
-        {"10", false, 0, 0, TopControlKeys::LOGLIMITSTR},
-        {"Quit",  true, 0, 0, TopControlKeys::QUIT},
-        {"Help",  true, 0, 0, TopControlKeys::HELP}
-    };
-    int m_currentTopControl = TopControlKeys::CONNECT; // Index of the currently selected control
-    bool m_connected{false};
-    bool m_pause{false};
-    int m_selectedRow{0};
-    int m_numberOfVisibleRows{0};
-    int m_scrollOffset{0};
-    int m_screenHeight{0};
-    int m_screenWidth{0};
-    int m_topWindowHeight{0};
-    int m_topWindowWidth{0};
-    int m_leftWindowHeight{0};
-    int m_leftWindowWidth{0};
-    int m_rightWindowHeight{0};
-    int m_rightWindowWidth{0};
-    int m_rightWindowParentHeight{0};
-    int m_rightWindowParentWidth{0};
-    int m_leftWindowParentHeight{0};
-    int m_leftWindowParentWidth{0};
-    int m_childScreenOffset{1};
-    cmd::CommandQueue& m_uiToMqttQueue;
-    cmd::CommandQueue& m_mqttToUiQueue;
-    SharedData& m_sharedData;
-    struct TopicNode {
-        std::string name;
-        std::string fullPath;
-        std::string payload;
-        std::string lastTimestamp;
-        int searchStart{-1};
-        int searchEnd{-1};
-        bool expanded = false;
-        bool selected = false;
-        std::vector<std::string> payloadLines;
-        bool payloadParsed = false;
-        int rowNr = 0;
-        std::map<std::string, std::unique_ptr<TopicNode>> children;
-        TopicNode* parent = nullptr;
-        std::unique_ptr<PayloadRing> log;
-    };
-    TopicNode* m_selectedNode = nullptr;
-    bool m_running{true};
-    bool m_searchActive{false};
-    void drawUI();
-    void drawTitles();
-    void drawTopics();
-    void drawPayload();
-    void drawTopControls();
-    void collapseTopics();
-    void topControlKeyHandler(int ch);
-    void leftControlKeyHandler(int ch);
-    void rightControlKeyHandler(int ch);
-    void displayError(const std::string& msg);
-    bool stringInputPopup(std::string& title, std::string& editStr, bool numeric);
-    void handleCmd(const cmd::Command& cmd);
-    std::vector<std::string> formatPayload(const std::string& raw);
-    //* createNewWindow(int height, int width, int starty, int startx);
-    // windows for top/left/right panes
-    WINDOW* m_leftWinParent{nullptr};
-    WINDOW* m_leftWin{nullptr};
-    WINDOW* m_rightWinParent{nullptr};
-    WINDOW* m_rightWin{nullptr};
-    WINDOW* m_topWin{nullptr};
-    SelectedWindow m_selectedWindow{TOP};
-    void collapseAllChildren(TopicNode* node);
-    void drawTopicNode(TopicNode* node, int& row, int depth);
-    std::vector<std::string> splitTopic(const std::string& topic);
-    bool searchTree(TopicNode* node, const std::string& term, std::vector<const TopicNode*>& results);
-    void search(const std::string& searchStr);
-    void addPayload(TopicNode* node, const std::string& value, const std::string& timestamp);
-    void mergeTreeFromData(const std::unordered_map<std::string, PayloadEntry>& data);
-    std::unique_ptr<TopicNode> m_topicTree;
+  enum ColorPairs : std::uint8_t {
+    Default = 1,
+    Warning = 2,
+    SelectedLeftRow = 4,
+    Connected = 5,
+    Disconnected = 6,
+    SelectedTopControl = 7,
+  };
+  enum WinProps : std::uint8_t {
+    WinTopHeightMin = 12,
+    WinLeftWidthMin = 20,
+    NTopControls = 15,
+  };
+
+  struct TextElement {
+    int y; // y is row, x is column
+    int x;
+    const char *text;
+    void draw(WINDOW *win) const { mvwprintw(win, y, x, "%s", text); }
+    void blink(WINDOW *win) const {
+      wattron(win, A_REVERSE);
+      wattron(win, A_BLINK);
+      mvwprintw(win, y, x, "%s", text);
+      wattroff(win, A_BLINK);
+      wattroff(win, A_REVERSE);
+    }
+  };
+  static constexpr TextElement PausedText{0, 18, "PAUSED"};
+  static constexpr TextElement SearchText{0, 10, "Searching"};
+  static constexpr TextElement ConnectedText{0, 2, "Connected"};
+  static constexpr TextElement DisconnectedText{0, 2, "Disconnected"};
+  enum SelectedWindow : std::uint8_t { TOP, LEFT, RIGHT };
+  enum TopControlKeys : std::uint8_t {
+    Connect,
+    Address,
+    AddressStr,
+    Port,
+    PortStr,
+    User,
+    UserStr,
+    Pass,
+    PassStr,
+    ClientID,
+    ClientIDStr,
+    LogLimit,
+    LogLimitStr,
+    Quit,
+    Help,
+    NControls, // Always last, for counting
+  };
+  typedef struct {
+    std::string text;
+    bool selectable;
+    int y, x;
+    TopControlKeys key;
+  } TopControl;
+  TopControl m_topControls[WinProps::NTopControls] = {
+      {"Connect", true, 0, 0, TopControlKeys::Connect},
+      {"Address:", true, 0, 0, TopControlKeys::Address},
+      {"localhost", false, 0, 0, TopControlKeys::AddressStr},
+      {"Port:", true, 0, 0, TopControlKeys::Port},
+      {"1883", false, 0, 0, TopControlKeys::PortStr},
+      {"User:", true, 0, 0, TopControlKeys::User},
+      {"user", false, 0, 0, TopControlKeys::UserStr},
+      {"Pass:", true, 0, 0, TopControlKeys::Pass},
+      {"pass", false, 0, 0, TopControlKeys::PassStr},
+      {"ClientID:", true, 0, 0, TopControlKeys::ClientID},
+      {"mqtterm", false, 0, 0, TopControlKeys::ClientIDStr},
+      {"LogLimit", true, 0, 0, TopControlKeys::LogLimit},
+      {"10", false, 0, 0, TopControlKeys::LogLimitStr},
+      {"Quit", true, 0, 0, TopControlKeys::Quit},
+      {"Help", true, 0, 0, TopControlKeys::Help},
+  };
+  int m_currentTopControl =
+      TopControlKeys::Connect; // Index of the currently selected control
+  bool m_connected{false};
+  bool m_pause{false};
+  int m_selectedRow{0};
+  int m_numberOfVisibleRows{0};
+  int m_scrollOffset{0};
+  int m_screenHeight{0};
+  int m_screenWidth{0};
+  int m_topWindowHeight{0};
+  int m_topWindowWidth{0};
+  int m_leftWindowHeight{0};
+  int m_leftWindowWidth{0};
+  int m_rightWindowHeight{0};
+  int m_rightWindowWidth{0};
+  int m_rightWindowParentHeight{0};
+  int m_rightWindowParentWidth{0};
+  int m_leftWindowParentHeight{0};
+  int m_leftWindowParentWidth{0};
+  int m_childScreenOffset{1};
+  cmd::CommandQueue &m_uiToMqttQueue;
+  cmd::CommandQueue &m_mqttToUiQueue;
+  SharedData &m_sharedData;
+  struct TopicNode {
+    std::string name;
+    std::string fullPath;
+    std::string payload;
+    std::string lastTimestamp;
+    int searchStart{-1};
+    int searchEnd{-1};
+    bool expanded = false;
+    bool selected = false;
+    std::vector<std::string> payloadLines;
+    bool payloadParsed = false;
+    int rowNr = 0;
+    std::map<std::string, std::unique_ptr<TopicNode>> children;
+    TopicNode *parent = nullptr;
+    std::unique_ptr<PayloadRing> log;
+  };
+  TopicNode *m_selectedNode = nullptr;
+  bool m_running{true};
+  bool m_searchActive{false};
+  void drawUI();
+  void drawTitles();
+  void drawTopics();
+  void drawPayload();
+  void drawTopControls();
+  void collapseTopics();
+  void topControlKeyHandler(int key);
+  void leftControlKeyHandler(int key);
+  void rightControlKeyHandler(int key);
+  void displayError(const std::string &msg);
+  bool stringInputPopup(std::string &title, std::string &editStr, bool numeric);
+  void handleCmd(const cmd::Command &cmd);
+  static std::vector<std::string> formatPayload(const std::string &raw);
+  //* createNewWindow(int height, int width, int starty, int startx);
+  // windows for top/left/right panes
+  WINDOW *m_leftWinParent{nullptr};
+  WINDOW *m_leftWin{nullptr};
+  WINDOW *m_rightWinParent{nullptr};
+  WINDOW *m_rightWin{nullptr};
+  WINDOW *m_topWin{nullptr};
+  SelectedWindow m_selectedWindow{TOP};
+  void collapseAllChildren(TopicNode *node);
+  void drawTopicNode(TopicNode *node, int &row, int depth);
+  std::vector<std::string> splitTopic(const std::string &topic);
+  bool searchTree(TopicNode *node, const std::string &term,
+                  std::vector<const TopicNode *> &results);
+  void search(const std::string &searchStr);
+  void addPayload(TopicNode *node, const std::string &value,
+                  const std::string &timestamp);
+  void
+  mergeTreeFromData(const std::unordered_map<std::string, PayloadEntry> &data);
+  std::unique_ptr<TopicNode> m_topicTree;
 };
