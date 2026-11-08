@@ -4,37 +4,38 @@
 #include <unordered_map>
 
 struct PayloadEntry {
-  std::string timestamp;
+  std::chrono::system_clock::time_point timestamp;
   std::string payload;
 };
 
 class SharedData {
 public:
   void update(const std::string &topic, const std::string &payload,
-              const std::string &timestamp) {
-    std::lock_guard<std::mutex> lock(write_mtx_);
-    write_buf_[topic] = PayloadEntry{timestamp, payload};
-    dirty_ = true;
+              // const std::string &timestamp) {
+              const std::chrono::system_clock::time_point &timestamp) {
+    std::lock_guard<std::mutex> lock(m_writeMtx);
+    m_writeBuffer[topic] = PayloadEntry{timestamp, payload};
+    m_dirty = true;
   }
 
   void swapBuffers() {
-    if (!dirty_)
+    if (!m_dirty)
       return;
-    std::lock_guard<std::mutex> lock(write_mtx_);
-    for (auto &[topic, entry] : write_buf_) {
-      read_buf_[topic] = entry; // merge or update existing topic
+    std::lock_guard<std::mutex> lock(m_writeMtx);
+    for (auto &[topic, entry] : m_writeBuffer) {
+      m_readbuffer[topic] = entry; // merge or update existing topic
     }
-    write_buf_.clear();
-    dirty_ = false;
+    m_writeBuffer.clear();
+    m_dirty = false;
   }
 
   const std::unordered_map<std::string, PayloadEntry> &read() const {
-    return read_buf_;
+    return m_readbuffer;
   }
 
 private:
-  std::unordered_map<std::string, PayloadEntry> read_buf_;
-  std::unordered_map<std::string, PayloadEntry> write_buf_;
-  std::mutex write_mtx_;
-  bool dirty_ = false;
+  std::unordered_map<std::string, PayloadEntry> m_readbuffer;
+  std::unordered_map<std::string, PayloadEntry> m_writeBuffer;
+  std::mutex m_writeMtx;
+  bool m_dirty = false;
 };

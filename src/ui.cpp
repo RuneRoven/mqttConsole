@@ -8,7 +8,7 @@
 #include <termios.h>
 #include <thread>
 #include <unistd.h>
-inline size_t g_maxLogSize = LOG_SIZE;
+inline size_t g_maxLogSize = MaxLogSize;
 void disableFlowControl() {
   termios tio{};
   if (tcgetattr(STDIN_FILENO, &tio) != 0) {
@@ -263,7 +263,7 @@ void UI::drawTopicNode(TopicNode *node, int &row, int depth = 0) {
   }
 }
 void UI::collapseAllChildren(TopicNode *node) {
-  if (!node)
+  if (node == nullptr)
     return;
   for (auto &[_, child] : node->children) {
     child->expanded = false;
@@ -271,7 +271,7 @@ void UI::collapseAllChildren(TopicNode *node) {
   }
 }
 void UI::drawPayload() {
-  if (!m_selectedNode)
+  if (m_selectedNode == nullptr)
     return;
 
   const int col = 1;
@@ -301,8 +301,11 @@ void UI::drawPayload() {
 
   if (!m_selectedNode->payload.empty()) {
     int startRow = 0;
-    if (!m_selectedNode->lastTimestamp.empty() && maxRows > 0) {
-      std::string header = "Last update: " + m_selectedNode->lastTimestamp;
+    if (m_selectedNode->lastTimestamp !=
+            std::chrono::system_clock::time_point{} &&
+        maxRows > 0) {
+      std::string header =
+          "Last update: " + timestamp(m_selectedNode->lastTimestamp);
       mvwaddnstr(m_rightWin, 0, col, header.c_str(), maxCols);
       startRow = 1;
     }
@@ -317,33 +320,32 @@ void UI::drawTopics() {
 }
 void UI::drawUI() {
   getmaxyx(stdscr, m_screenHeight, m_screenWidth);
-  int leftw = std::max(20, m_screenWidth / 4);
-  int desiredTopHeight = 5;
+  int leftw = std::max<int>(WinProps::WinLeftWidthMin, m_screenWidth / 4);
 
   // resize top/left/right windows to match current terminal size
-  if (m_topWin) {
-    wresize(m_topWin, desiredTopHeight, m_screenWidth);
+  if (m_topWin != nullptr) {
+    wresize(m_topWin, WinProps::DesiredTopHeight, m_screenWidth);
     mvwin(m_topWin, 0, 0);
   }
-  int leftHeight = std::max(3, m_screenHeight - desiredTopHeight);
-  if (m_leftWinParent) {
+  int leftHeight = std::max(3, m_screenHeight - WinProps::DesiredTopHeight);
+  if (m_leftWinParent != nullptr) {
     wresize(m_leftWinParent, leftHeight, leftw);
-    mvwin(m_leftWinParent, desiredTopHeight, 0);
+    mvwin(m_leftWinParent, WinProps::DesiredTopHeight, 0);
   }
-  if (m_leftWin) {
-    wresize(m_leftWin, leftHeight - m_childScreenOffset * 2,
-            leftw - m_childScreenOffset * 2);
-    mvwin(m_leftWin, desiredTopHeight + m_childScreenOffset,
+  if (m_leftWin != nullptr) {
+    wresize(m_leftWin, leftHeight - (m_childScreenOffset * 2),
+            leftw - (m_childScreenOffset * 2));
+    mvwin(m_leftWin, WinProps::DesiredTopHeight + m_childScreenOffset,
           m_childScreenOffset);
   }
-  if (m_rightWinParent) {
+  if (m_rightWinParent != nullptr) {
     wresize(m_rightWinParent, leftHeight, m_screenWidth - leftw);
-    mvwin(m_rightWinParent, desiredTopHeight, leftw);
+    mvwin(m_rightWinParent, WinProps::DesiredTopHeight, leftw);
   }
-  if (m_rightWin) {
-    wresize(m_rightWin, m_rightWindowParentHeight - m_childScreenOffset * 2,
-            m_rightWindowParentWidth - m_childScreenOffset * 2);
-    mvwin(m_rightWin, desiredTopHeight + m_childScreenOffset,
+  if (m_rightWin != nullptr) {
+    wresize(m_rightWin, m_rightWindowParentHeight - (m_childScreenOffset * 2),
+            m_rightWindowParentWidth - (m_childScreenOffset * 2));
+    mvwin(m_rightWin, WinProps::DesiredTopHeight + m_childScreenOffset,
           leftw + m_childScreenOffset);
   }
 
@@ -377,28 +379,27 @@ void UI::drawUI() {
            m_rightWindowParentWidth);
   getmaxyx(m_rightWin, m_rightWindowHeight, m_rightWindowWidth);
 }
-void UI::displayError(const std::string &msg) {
+void UI::displayError(const std::string &msg) const {
   // Create a 2-row popup window
-  int pH = 3; // Fixed height
-  int pW = std::min(static_cast<int>(m_screenWidth - 4),
-                    static_cast<int>(msg.length() + 4));
-  int pX = std::max(1, (m_screenWidth - pW) / 2);  // Center horizontally
-  int pY = std::max(1, (m_screenHeight - pH) / 2); // Center vertically
+  int popupHeight = 3; // Fixed height
+  int popupWidth = std::min(static_cast<int>(m_screenWidth - 4),
+                            static_cast<int>(msg.length() + 4));
+  int popupX =
+      std::max(1, (m_screenWidth - popupWidth) / 2); // Center horizontally
+  int popupY =
+      std::max(1, (m_screenHeight - popupHeight) / 2); // Center vertically
 
-  WINDOW *popup = newwin(pH, pW, pY, pX);
+  WINDOW *popup = newwin(popupHeight, popupWidth, popupY, popupX);
   box(popup, 0, 0);
-  wattron(popup, A_REVERSE);
-  wattron(popup, A_BLINK);
-  mvwprintw(popup, 0, 2, " %s ", "ERROR");
-  wattroff(popup, A_REVERSE);
-  wattroff(popup, A_BLINK);
+  ErrorText.blink(popup);
   wmove(popup, 1, 0);
   mvwprintw(popup, 1, 2, "%s", msg.c_str());
   wrefresh(popup);
-  int ch;
-  while ((ch = wgetch(popup)) != 10 &&
-         ch != 27) { // Use wgetch(popup) to capture input in the popup
-                     // wait
+  int inputKey;
+
+  while ((inputKey = wgetch(popup)) != Keys::Enter &&
+         inputKey != Keys::Esc) { // Use wgetch(popup) to capture input in the
+                                  // popup wait
   }
 }
 bool UI::stringInputPopup(std::string &title, std::string &editStr,
@@ -578,7 +579,7 @@ void UI::leftControlKeyHandler(int ch) {
   if (!m_topicTree)
     return;
   switch (ch) {
-  case KEY_DOWN:
+  case Keys::Down:
     if (m_selectedRow + 1 >= m_numberOfVisibleRows)
       break;
     m_selectedRow++;
@@ -586,14 +587,14 @@ void UI::leftControlKeyHandler(int ch) {
       m_scrollOffset = m_selectedRow - m_leftWindowHeight + 1;
     break;
 
-  case KEY_UP:
+  case Keys::Up:
     if (m_selectedRow > 0)
       m_selectedRow--;
     if (m_selectedRow < m_scrollOffset)
       m_scrollOffset = m_selectedRow;
     break;
 
-  case KEY_LEFT:
+  case Keys::Left:
     if (m_selectedNode->name == "#")
       break;
     if (m_selectedNode->expanded) {
@@ -605,8 +606,8 @@ void UI::leftControlKeyHandler(int ch) {
     collapseAllChildren(m_selectedNode);
     break;
 
-  case KEY_RIGHT:
-  case KEY_ENTER: // Enter
+  case Keys::Right:
+  case Keys::Enter: // Enter
     if (!m_selectedNode->children.empty())
       m_selectedNode->expanded = true;
     break;
@@ -615,7 +616,7 @@ void UI::leftControlKeyHandler(int ch) {
   }
 }
 void UI::rightControlKeyHandler(int ch) {
-  if (ch == 32)
+  if (ch == Keys::Space)
     m_pause = !m_pause;
 }
 void UI::handleCmd(const cmd::Command &cmd) {
@@ -651,7 +652,11 @@ void UI::handleCmd(const cmd::Command &cmd) {
     break;
   }
 }
-
+std::string UI::timestamp(std::chrono::system_clock::time_point timestamp) {
+  auto timeMs =
+      std::chrono::floor<std::chrono::milliseconds>(timestamp); // floor to ms
+  return std::format("{:%Y-%m-%dT%H:%M:%S}", timeMs);
+}
 std::vector<std::string> UI::splitTopic(const std::string &topic) {
   std::vector<std::string> parts;
   std::string part;
@@ -697,7 +702,7 @@ bool UI::searchTree(TopicNode *node, const std::string &term,
   return selfMatch || childMatch;
 }
 void UI::addPayload(TopicNode *node, const std::string &value,
-                    const std::string &timestamp) {
+                    const std::chrono::system_clock::time_point &timestamp) {
   node->payload = value;
   node->lastTimestamp = timestamp;
 
@@ -706,7 +711,7 @@ void UI::addPayload(TopicNode *node, const std::string &value,
   if (node->log->capacity() != g_maxLogSize)
     node->log->resize(g_maxLogSize);
 
-  std::string logLine = timestamp + " :  " + value;
+  std::string logLine = UI::timestamp(timestamp) + " :  " + value;
   node->log->push(logLine);
 
   node->payloadLines = formatPayload(value);
@@ -788,7 +793,7 @@ void UI::run() {
       {
         bool res = false;
         std::string title = "Search";
-        std::string emptyStr = "";
+        std::string emptyStr;
         if (!m_searchActive) {
           m_searchActive = true;
           res = stringInputPopup(title, emptyStr, false);
@@ -821,7 +826,7 @@ void UI::run() {
               // keypress
 
     cmd::Command cmd;
-    if (m_mqttToUiQueue.try_pop(cmd)) {
+    if (m_mqttToUiQueue.tryPop(cmd)) {
       UI::handleCmd(cmd);
     }
 

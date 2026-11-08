@@ -8,8 +8,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # set(CMAKE_CXX_CLANG_TIDY clang-tidy)
 # nlohmann/Glaze removed: JSON pretty-printing is now hand-rolled in ui.cpp,
 # so no JSON library dependency, and C++17 is sufficient again.
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Default to a Release build if the user didn't pick one, so a bare
 # `cmake /path/to/project` gives an optimized binary, not a debug one.

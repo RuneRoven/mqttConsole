@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <ncurses.h>
 #undef timeout
 #include "cmd.hpp"
@@ -8,12 +9,16 @@
 #include <string>
 #include <vector>
 
-#undef KEY_ENTER
-#define KEY_ENTER 10
-#define LOG_SIZE 10
-// #define WIN_TOP_HEIGHT_MIN 12
-// #define WIN_LEFT_WIDHT_MIN 20
-// #define N_TOPCONTROLS 15
+enum Keys : std::uint16_t {
+  Enter = 10,
+  Left = 260,
+  Right = 261,
+  Up = 259,
+  Down = 258,
+  Space = 32,
+  Esc = 27,
+};
+constexpr int MaxLogSize = 10;
 
 class PayloadRing {
 public:
@@ -51,6 +56,7 @@ private:
     WinTopHeightMin = 12,
     WinLeftWidthMin = 20,
     NTopControls = 15,
+    DesiredTopHeight = 5,
   };
 
   struct TextElement {
@@ -70,6 +76,7 @@ private:
   static constexpr TextElement SearchText{0, 10, "Searching"};
   static constexpr TextElement ConnectedText{0, 2, "Connected"};
   static constexpr TextElement DisconnectedText{0, 2, "Disconnected"};
+  static constexpr TextElement ErrorText{0, 2, "ERROR"};
   enum SelectedWindow : std::uint8_t { TOP, LEFT, RIGHT };
   enum TopControlKeys : std::uint8_t {
     Connect,
@@ -139,7 +146,7 @@ private:
     std::string name;
     std::string fullPath;
     std::string payload;
-    std::string lastTimestamp;
+    std::chrono::system_clock::time_point lastTimestamp;
     int searchStart{-1};
     int searchEnd{-1};
     bool expanded = false;
@@ -163,9 +170,10 @@ private:
   void topControlKeyHandler(int key);
   void leftControlKeyHandler(int key);
   void rightControlKeyHandler(int key);
-  void displayError(const std::string &msg);
+  void displayError(const std::string &msg) const;
   bool stringInputPopup(std::string &title, std::string &editStr, bool numeric);
   void handleCmd(const cmd::Command &cmd);
+  std::string timestamp(std::chrono::system_clock::time_point timestamp);
   static std::vector<std::string> formatPayload(const std::string &raw);
   //* createNewWindow(int height, int width, int starty, int startx);
   // windows for top/left/right panes
@@ -182,7 +190,7 @@ private:
                   std::vector<const TopicNode *> &results);
   void search(const std::string &searchStr);
   void addPayload(TopicNode *node, const std::string &value,
-                  const std::string &timestamp);
+                  const std::chrono::system_clock::time_point &timestamp);
   void
   mergeTreeFromData(const std::unordered_map<std::string, PayloadEntry> &data);
   std::unique_ptr<TopicNode> m_topicTree;

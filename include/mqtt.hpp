@@ -22,13 +22,12 @@ private:
     ReconnectInterval = 2,
     ReconnectDuration = 30,
   };
-  enum TimeBuffer : std::uint8_t {
-    Buffer = 32,
-    Result = 40,
-  };
+  static constexpr std::int64_t MqttSleep = 50;
+
   bool connect(std::string &errorMessage);
   void disconnect();
-  static std::string timestamp();
+  //  static std::string timestamp();
+
   // void messageArrived(const std::string& topic, const std::string& payload);
   // void publish(const std::string& topic, const std::string& payload);
   // void subscribe(const std::string& topic);
@@ -38,11 +37,10 @@ private:
     SharedData &shared;
 
     Callback(SharedData &sharedData) : shared(sharedData) {}
-
     void message_arrived(mqtt::const_message_ptr msg) override {
       shared.update(msg->get_topic(), msg->to_string(),
-                    MqttClient::timestamp());
-    }
+                    std::chrono::system_clock::now());
+    };
   };
 
   struct ClientConfig {

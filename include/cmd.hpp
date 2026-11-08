@@ -6,12 +6,6 @@
 #include <string>
 #include <variant>
 namespace cmd {
-/*struct Command {
-  std::string topic;
-  std::string subtopic;
-  std::string message;
-  // Add other fields as needed
-  };*/
 
 enum class CmdType : std::uint8_t {
   CfgServer,
@@ -41,11 +35,6 @@ private:
   std::condition_variable m_cv;
 
 public:
-  /*void push(const Command &cmd) {
-    std::lock_guard<std::mutex> lock(m_mtx);
-    m_queue.push(cmd);
-    m_cv.notify_one(); // Notify the MQTT thread
-  }*/
   template <typename T> void send(CmdType type, T &&value) {
     std::lock_guard<std::mutex> lock(m_mtx);
     m_queue.emplace(Command{type, std::forward<T>(value)});
@@ -63,7 +52,7 @@ public:
     m_queue.pop();
     return cmd;
   }
-  bool try_pop(Command &cmd) {
+  bool tryPop(Command &cmd) {
     std::lock_guard<std::mutex> lock(m_mtx);
     if (m_queue.empty())
       return false;
