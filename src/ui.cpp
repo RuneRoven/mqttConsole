@@ -1,6 +1,7 @@
 #include "ui.hpp"
 #include <chrono>
 #include <cmd.hpp>
+#include <format>
 #include <json.hpp>
 #include <ncurses.h>
 #include <sstream>
@@ -382,8 +383,8 @@ void UI::drawUI() {
 void UI::displayError(const std::string &msg) const {
   // Create a 2-row popup window
   int popupHeight = 3; // Fixed height
-  int popupWidth = std::min(static_cast<int>(m_screenWidth - 4),
-                            static_cast<int>(msg.length() + 4));
+  int popupWidth =
+      std::min((m_screenWidth - 4), static_cast<int>(msg.length() + 4));
   int popupX =
       std::max(1, (m_screenWidth - popupWidth) / 2); // Center horizontally
   int popupY =
@@ -404,14 +405,15 @@ void UI::displayError(const std::string &msg) const {
 }
 bool UI::stringInputPopup(std::string &title, std::string &editStr,
                           bool numeric) {
-  // Create a 2-row popup window
-  int pH = 3;                                      // Fixed height
-  int pW = std::min(m_screenWidth - 4, 40);        // Adjust width as needed
-  int pX = std::max(1, (m_screenWidth - pW) / 2);  // Center horizontally
-  int pY = std::max(1, (m_screenHeight - pH) / 2); // Center vertically
+  int popupWidth = std::min<int>(m_screenWidth - StringPopupWin::Margin,
+                                 StringPopupWin::MaxWidth);
+  int popupX =
+      std::max(1, (m_screenWidth - popupWidth) / 2); // Center horizontally
+  int popupY = std::max(1, (m_screenHeight - StringPopupWin::Height) /
+                               2); // Center vertically
 
   std::string newString = editStr;
-  WINDOW *popup = newwin(pH, pW, pY, pX);
+  WINDOW *popup = newwin(StringPopupWin::Height, popupWidth, popupY, popupX);
   keypad(popup, TRUE);
   echo(); // Enable echoing of typed characters
   auto drawPopup = [&]() {
@@ -429,21 +431,24 @@ bool UI::stringInputPopup(std::string &title, std::string &editStr,
     // wrefresh(popup);
     wnoutrefresh(popup);
   };
-  int ch;
+  int inputKey;
   drawPopup();
   doupdate();
 
-  while ((ch = wgetch(popup)) != 10 &&
-         ch != 27) { // Use wgetch(popup) to capture input in the popup
-    if (ch == KEY_BACKSPACE || ch == 127) { // Handle backspace
+  while ((inputKey = wgetch(popup)) != Keys::Enter &&
+         inputKey !=
+             Keys::Esc) { // Use wgetch(popup) to capture input in the popup
+    if (inputKey == Keys::BackspaceNcurses ||
+        inputKey == Keys::Backspace) { // Handle backspace
       if (!newString.empty()) {
         newString.pop_back();
       }
-    } else if (isprint(ch)) { // Only accept printable characters
+    } else if (isprint(inputKey) != 0) { // Only accept printable characters
       if (newString.length() <
-          pW - 4) { // Limit input length to fit inside the box
-        if ((ch >= '0' && ch <= '9' && numeric) || !numeric) {
-          newString += static_cast<char>(ch);
+          popupWidth - StringPopupWin::Margin) { // Limit input length to fit
+                                                 // inside the box
+        if ((inputKey >= '0' && inputKey <= '9' && numeric) || !numeric) {
+          newString += static_cast<char>(inputKey);
         }
       }
     }
@@ -453,7 +458,7 @@ bool UI::stringInputPopup(std::string &title, std::string &editStr,
     // wclrtoeol(popup); // Clear to end of line
     // mvwprintw(popup, 1, 2, "%s", newString.c_str());
     // wrefresh(popup);
-    if (editStr == "") {
+    if (editStr.empty()) {
       search(newString);
     }
     drawUI();
@@ -463,122 +468,132 @@ bool UI::stringInputPopup(std::string &title, std::string &editStr,
   noecho();    // Disable echoing
   curs_set(0); // Hide the cursor
   delwin(popup);
-  if (ch == 10) {
+  if (inputKey == Keys::Enter) {
     if (editStr != newString) {
       editStr = newString;
       return true;
-    } else {
-      return false;
     }
-  } else {
-    return false;
   }
+  return false;
 }
-void UI::topControlKeyHandler(int ch) {
-  cmd::Command cmd;
-  switch (ch) {
-  case KEY_LEFT:
-  case KEY_UP:
-    if (m_currentTopControl > 0 &&
-        m_topControls[m_currentTopControl - 1].selectable) {
-      m_currentTopControl--;
-    } else if (m_currentTopControl > 0 &&
-               m_topControls[m_currentTopControl - 2].selectable) {
-      m_currentTopControl -= 2;
-    }
+void UI::topControlKeyHandler(int inputKey) {
+  switch (inputKey) {
+  case Keys::Left:
+  case Keys::Up:
+    moveTopControlSelection(-1);
     break;
-  case KEY_RIGHT:
-  case KEY_DOWN:
-    if (m_currentTopControl + 1 < NControls &&
-        m_topControls[m_currentTopControl + 1].selectable) {
-      m_currentTopControl++;
-    } else if (m_currentTopControl + 2 < NControls &&
-               m_topControls[m_currentTopControl + 2].selectable) {
-      m_currentTopControl += 2;
-    }
+  case Keys::Right:
+  case Keys::Down:
+    moveTopControlSelection(1);
     break;
-  case 10: // Enter key
-    switch (m_currentTopControl) {
-    case TopControlKeys::Connect:
-      if (m_connected) {
-        m_uiToMqttQueue.send(cmd::CmdType::CmdDisconnect);
-      } else {
-        m_uiToMqttQueue.send(cmd::CmdType::CmdConnect);
-      }
-      break;
-    case TopControlKeys::Address:
-      if (!m_connected) {
-        if (stringInputPopup(m_topControls[TopControlKeys::Address].text,
-                             m_topControls[TopControlKeys::AddressStr].text,
-                             false)) {
-          m_uiToMqttQueue.send(cmd::CmdType::CfgServer,
-                               m_topControls[TopControlKeys::AddressStr].text);
-        }
-      }
-      break;
-    case TopControlKeys::Port:
-      if (!m_connected) {
-        if (stringInputPopup(m_topControls[TopControlKeys::Port].text,
-                             m_topControls[TopControlKeys::PortStr].text,
-                             true)) {
-          m_uiToMqttQueue.send(cmd::CmdType::CfgPort,
-                               m_topControls[TopControlKeys::PortStr].text);
-        }
-      }
-      break;
-    case TopControlKeys::User:
-      if (!m_connected) {
-        if (stringInputPopup(m_topControls[TopControlKeys::User].text,
-                             m_topControls[TopControlKeys::UserStr].text,
-                             false)) {
-          m_uiToMqttQueue.send(cmd::CmdType::CfgUser,
-                               m_topControls[TopControlKeys::UserStr].text);
-        }
-      }
-      break;
-    case TopControlKeys::Pass:
-      if (!m_connected) {
-        if (stringInputPopup(m_topControls[TopControlKeys::Pass].text,
-                             m_topControls[TopControlKeys::PassStr].text,
-                             false)) {
-          m_uiToMqttQueue.send(cmd::CmdType::CfgPass,
-                               m_topControls[TopControlKeys::PassStr].text);
-        }
-      }
-      break;
-    case TopControlKeys::ClientID:
-      if (!m_connected) {
-        if (stringInputPopup(m_topControls[TopControlKeys::ClientID].text,
-                             m_topControls[TopControlKeys::ClientIDStr].text,
-                             false)) {
-          m_uiToMqttQueue.send(cmd::CmdType::CfgClientId,
-                               m_topControls[TopControlKeys::ClientIDStr].text);
-        }
-      }
-      break;
-    case TopControlKeys::LogLimit:
-      stringInputPopup(m_topControls[TopControlKeys::LogLimit].text,
-                       m_topControls[TopControlKeys::LogLimitStr].text, true);
-      g_maxLogSize = std::stoi(m_topControls[TopControlKeys::LogLimitStr].text);
-      break;
-    case TopControlKeys::Quit:
-      m_running = false;
-      m_uiToMqttQueue.send(cmd::CmdType::CmdQuit);
-      break;
-      //    case TopControlKeys::HELP:
-      // break;
-    default:
-      break;
-    }
+  case Keys::Enter:
+    activateTopControl();
     break;
   default:
     break;
   }
 }
-void UI::leftControlKeyHandler(int ch) {
+void UI::moveTopControlSelection(int direction) {
+  constexpr int MaxSkip = 2;
+  for (int step = 1; step <= MaxSkip; step++) {
+    int target = m_currentTopControl + (direction * step);
+    bool inRange = target >= 0 && target < NControls;
+    if (inRange && m_topControls[static_cast<std::size_t>(target)].selectable) {
+      m_currentTopControl = target;
+      return;
+    }
+  }
+}
+void UI::activateTopControl() {
+  switch (m_currentTopControl) {
+  case TopControlKeys::Connect:
+    m_uiToMqttQueue.send(m_connected ? cmd::CmdType::CmdDisconnect
+                                     : cmd::CmdType::CmdConnect);
+    break;
+  case TopControlKeys::LogLimit:
+    editLogLimit();
+    break;
+  case TopControlKeys::Quit:
+    m_running = false;
+    m_uiToMqttQueue.send(cmd::CmdType::CmdQuit);
+    break;
+  default:
+    if (!m_connected) {
+      editSelectedField(); // address, port, user, password, client id
+    }
+    break;
+  }
+}
+// Edits whichever text field is selected and, if the edit was accepted,
+// tells the MQTT thread about it. Does nothing for non-editable controls.
+void UI::editSelectedField() {
+  struct Field {
+    int label;            // control whose text is shown as the popup title
+    int value;            // control holding the string being edited
+    cmd::CmdType command; // sent to the MQTT thread when the edit is accepted
+    bool numeric;
+  };
+  static constexpr std::array EditableFields{
+      Field{
+          .label = TopControlKeys::Address,
+          .value = TopControlKeys::AddressStr,
+          .command = cmd::CmdType::CfgServer,
+          .numeric = false,
+      },
+      Field{
+          .label = TopControlKeys::Port,
+          .value = TopControlKeys::PortStr,
+          .command = cmd::CmdType::CfgPort,
+          .numeric = true,
+      },
+      Field{
+          .label = TopControlKeys::User,
+          .value = TopControlKeys::UserStr,
+          .command = cmd::CmdType::CfgUser,
+          .numeric = false,
+      },
+      Field{
+          .label = TopControlKeys::Pass,
+          .value = TopControlKeys::PassStr,
+          .command = cmd::CmdType::CfgPass,
+          .numeric = false,
+      },
+      Field{
+          .label = TopControlKeys::ClientID,
+          .value = TopControlKeys::ClientIDStr,
+          .command = cmd::CmdType::CfgClientId,
+          .numeric = false,
+      },
+  };
+
+  for (const Field &field : EditableFields) {
+    if (field.label != m_currentTopControl) {
+      continue;
+    }
+    std::string &value = m_topControls[field.value].text;
+    if (stringInputPopup(m_topControls[field.label].text, value,
+                         field.numeric)) {
+      m_uiToMqttQueue.send(field.command, value);
+    }
+    return;
+  }
+}
+
+void UI::editLogLimit() {
+  stringInputPopup(m_topControls[TopControlKeys::LogLimit].text,
+                   m_topControls[TopControlKeys::LogLimitStr].text, true);
+
+  const std::string &text = m_topControls[TopControlKeys::LogLimitStr].text;
+  auto limit = decltype(g_maxLogSize){}; // same type as g_maxLogSize
+  auto result = std::from_chars(text.data(), text.data() + text.size(), limit);
+  if (result.ec == std::errc{}) {
+    g_maxLogSize = limit;
+  }
+}
+void UI::leftControlKeyHandler(int inputKey) {
   if (!m_topicTree)
     return;
-  switch (ch) {
+  switch (inputKey) {
   case Keys::Down:
     if (m_selectedRow + 1 >= m_numberOfVisibleRows)
       break;
@@ -590,8 +605,7 @@ void UI::leftControlKeyHandler(int ch) {
   case Keys::Up:
     if (m_selectedRow > 0)
       m_selectedRow--;
-    if (m_selectedRow < m_scrollOffset)
-      m_scrollOffset = m_selectedRow;
+    m_scrollOffset = std::min(m_scrollOffset, m_selectedRow);
     break;
 
   case Keys::Left:
@@ -615,8 +629,8 @@ void UI::leftControlKeyHandler(int ch) {
     break;
   }
 }
-void UI::rightControlKeyHandler(int ch) {
-  if (ch == Keys::Space)
+void UI::rightControlKeyHandler(int inputKey) {
+  if (inputKey == Keys::Space)
     m_pause = !m_pause;
 }
 void UI::handleCmd(const cmd::Command &cmd) {
@@ -650,6 +664,11 @@ void UI::handleCmd(const cmd::Command &cmd) {
     m_topControls[TopControlKeys::PassStr].text =
         std::get<std::string>(cmd.payload);
     break;
+  case cmd::CmdType::CmdConnect:
+  case cmd::CmdType::CmdDisconnect:
+  case cmd::CmdType::CmdQuit:
+    // UI -> MQTT only; the UI never receives these.
+    break;
   }
 }
 std::string UI::timestamp(std::chrono::system_clock::time_point timestamp) {
@@ -660,14 +679,14 @@ std::string UI::timestamp(std::chrono::system_clock::time_point timestamp) {
 std::vector<std::string> UI::splitTopic(const std::string &topic) {
   std::vector<std::string> parts;
   std::string part;
-  for (char c : topic) {
-    if (c == '/') {
+  for (char topicChar : topic) {
+    if (topicChar == '/') {
       if (!part.empty()) {
         parts.push_back(part);
         part.clear();
       }
     } else {
-      part += c;
+      part += topicChar;
     }
   }
   if (!part.empty())
@@ -680,7 +699,7 @@ void UI::search(const std::string &searchStr) {
 }
 bool UI::searchTree(TopicNode *node, const std::string &term,
                     std::vector<const TopicNode *> &results) {
-  if (!node)
+  if (node == nullptr)
     return false;
 
   // match only this node's own name, not the full path
@@ -739,8 +758,8 @@ void UI::mergeTreeFromData(
 
     for (const auto &part : parts) {
       path += "/" + part;
-      auto it = current->children.find(part);
-      if (it == current->children.end()) {
+      auto leaf = current->children.find(part);
+      if (leaf == current->children.end()) {
         auto node = std::make_unique<TopicNode>();
         node->name = part;
         node->fullPath = path;
@@ -767,16 +786,15 @@ void UI::run() {
 
     // Drain every key currently queued (handles terminal autorepeat bursts
     // from holding a key down) instead of processing just one per tick.
-    int ch;
-    while ((ch = getch()) != ERR) {
-      switch (ch) {
-      case 17: // Ctrl-Q
-      {
+    int inputKey;
+    while ((inputKey = getch()) != ERR) {
+      switch (inputKey) {
+      case Keys::CtrlQ: {
         m_running = false;
         m_uiToMqttQueue.send(cmd::CmdType::CmdQuit);
         break;
       }
-      case 9: // TAB
+      case Keys::Tab:
         switch (m_selectedWindow) {
         case SelectedWindow::LEFT:
           m_selectedWindow = SelectedWindow::RIGHT;
@@ -789,8 +807,7 @@ void UI::run() {
           break;
         }
         break;
-      case 6: // Ctrl-F
-      {
+      case Keys::CtrlF: {
         bool res = false;
         std::string title = "Search";
         std::string emptyStr;
@@ -808,13 +825,13 @@ void UI::run() {
 
       switch (m_selectedWindow) {
       case SelectedWindow::TOP:
-        topControlKeyHandler(ch);
+        topControlKeyHandler(inputKey);
         break;
       case SelectedWindow::LEFT:
-        leftControlKeyHandler(ch);
+        leftControlKeyHandler(inputKey);
         break;
       case SelectedWindow::RIGHT:
-        rightControlKeyHandler(ch);
+        rightControlKeyHandler(inputKey);
         break;
       }
 
@@ -830,6 +847,6 @@ void UI::run() {
       UI::handleCmd(cmd);
     }
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::this_thread::sleep_for(std::chrono::milliseconds(ThreadSleep));
   }
 }

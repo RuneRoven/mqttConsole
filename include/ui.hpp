@@ -4,6 +4,7 @@
 #undef timeout
 #include "cmd.hpp"
 #include "data.hpp"
+#include <chrono>
 #include <map>
 #include <memory>
 #include <string>
@@ -17,9 +18,14 @@ enum Keys : std::uint16_t {
   Down = 258,
   Space = 32,
   Esc = 27,
+  Backspace = 127,
+  BackspaceNcurses = 263,
+  CtrlQ = 17,
+  Tab = 9,
+  CtrlF = 6,
 };
 constexpr int MaxLogSize = 10;
-
+constexpr int ThreadSleep = 50;
 class PayloadRing {
 public:
   PayloadRing(size_t cap = 0);
@@ -57,6 +63,11 @@ private:
     WinLeftWidthMin = 20,
     NTopControls = 15,
     DesiredTopHeight = 5,
+  };
+  enum StringPopupWin : std::uint8_t {
+    Height = 3,
+    MaxWidth = 40,
+    Margin = 4,
   };
 
   struct TextElement {
@@ -167,13 +178,17 @@ private:
   void drawPayload();
   void drawTopControls();
   void collapseTopics();
-  void topControlKeyHandler(int key);
-  void leftControlKeyHandler(int key);
-  void rightControlKeyHandler(int key);
+  void topControlKeyHandler(int inputKey);
+  void moveTopControlSelection(int direction);
+  void activateTopControl();
+  void editSelectedField();
+  void editLogLimit();
+  void leftControlKeyHandler(int inputKey);
+  void rightControlKeyHandler(int inputKey);
   void displayError(const std::string &msg) const;
   bool stringInputPopup(std::string &title, std::string &editStr, bool numeric);
   void handleCmd(const cmd::Command &cmd);
-  std::string timestamp(std::chrono::system_clock::time_point timestamp);
+  static std::string timestamp(std::chrono::system_clock::time_point timestamp);
   static std::vector<std::string> formatPayload(const std::string &raw);
   //* createNewWindow(int height, int width, int starty, int startx);
   // windows for top/left/right panes
@@ -185,12 +200,13 @@ private:
   SelectedWindow m_selectedWindow{TOP};
   void collapseAllChildren(TopicNode *node);
   void drawTopicNode(TopicNode *node, int &row, int depth);
-  std::vector<std::string> splitTopic(const std::string &topic);
+  static std::vector<std::string> splitTopic(const std::string &topic);
   bool searchTree(TopicNode *node, const std::string &term,
                   std::vector<const TopicNode *> &results);
   void search(const std::string &searchStr);
-  void addPayload(TopicNode *node, const std::string &value,
-                  const std::chrono::system_clock::time_point &timestamp);
+  static void
+  addPayload(TopicNode *node, const std::string &value,
+             const std::chrono::system_clock::time_point &timestamp);
   void
   mergeTreeFromData(const std::unordered_map<std::string, PayloadEntry> &data);
   std::unique_ptr<TopicNode> m_topicTree;
