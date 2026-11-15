@@ -4,12 +4,13 @@
 #undef timeout
 #include "cmd.hpp"
 #include "data.hpp"
+#include "metrics.hpp"
+#include "payload_ring.hpp"
 #include <chrono>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
-
 enum Keys : std::uint16_t {
   Enter = 10,
   Left = 260,
@@ -25,27 +26,11 @@ enum Keys : std::uint16_t {
   CtrlF = 6,
 };
 constexpr int MaxLogSize = 10;
-constexpr int ThreadSleep = 50;
-class PayloadRing {
-public:
-  PayloadRing(size_t cap = 0);
-  void push(const std::string &value);
-  const std::string &operator[](size_t index) const;
-  size_t size() const;
-  size_t capacity() const;
-  void resize(size_t newCap);
-
-private:
-  size_t m_capacity;
-  std::vector<std::string> m_buffer;
-  size_t m_head;
-  size_t m_size;
-};
 
 class UI {
 public:
   UI(cmd::CommandQueue &uiToMqttQueue, cmd::CommandQueue &mqttToUiQueue,
-     SharedData &sharedData);
+     SharedData &sharedData, const ThreadCpuMeter &mqttCpuMeter);
   ~UI();
   void run();
 
@@ -61,6 +46,7 @@ private:
   enum WinProps : std::uint8_t {
     WinTopHeightMin = 12,
     WinLeftWidthMin = 20,
+    WinBottomHeightMin = 10,
     NTopControls = 15,
     DesiredTopHeight = 5,
   };
@@ -69,7 +55,7 @@ private:
     MaxWidth = 40,
     Margin = 4,
   };
-
+  const ThreadCpuMeter &m_mqttCpuMeter;
   struct TextElement {
     int y; // y is row, x is column
     int x;
@@ -132,23 +118,53 @@ private:
   };
   int m_currentTopControl =
       TopControlKeys::Connect; // Index of the currently selected control
+  struct WindowBox {
+    WINDOW *win = nullptr;
+    int height = 0;
+    int width = 0;
+
+    void resizeAndMove(int newH, int newW, int startY, int startX) {
+      if (win == nullptr)
+        return;
+      wresize(win, std::max(1, newH), std::max(1, newW));
+      mvwin(win, startY, startX);
+      getmaxyx(win, height, width);
+    }
+
+    void destroy() {
+      if (win != nullptr) {
+        delwin(win);
+        win = nullptr;
+      }
+      height = 0;
+      width = 0;
+    }
+  };
   bool m_connected{false};
   bool m_pause{false};
+  ProcessMetrics m_metrics;
+  bool m_needsLayout{true};
   int m_selectedRow{0};
   int m_numberOfVisibleRows{0};
   int m_scrollOffset{0};
   int m_screenHeight{0};
   int m_screenWidth{0};
-  int m_topWindowHeight{0};
-  int m_topWindowWidth{0};
-  int m_leftWindowHeight{0};
-  int m_leftWindowWidth{0};
-  int m_rightWindowHeight{0};
-  int m_rightWindowWidth{0};
-  int m_rightWindowParentHeight{0};
-  int m_rightWindowParentWidth{0};
-  int m_leftWindowParentHeight{0};
-  int m_leftWindowParentWidth{0};
+
+  // Managed windows (each holds .win, .height, and .width)
+  WindowBox m_topWin;
+  WindowBox m_bottomWin;
+  WindowBox m_leftWinParent;
+  WindowBox m_leftWin;
+  WindowBox m_rightWinParent;
+  WindowBox m_rightWin;
+  // Window lifecycle helpers
+  void initColors();
+  void initWindows();
+  void destroyWindows();
+  void updateLayout();
+  WindowBox createWindow(int height, int width, int startY, int startX);
+  WindowBox createPaddedChild(const WindowBox &parent, int parentY, int parentX,
+                              int offset);
   int m_childScreenOffset{1};
   cmd::CommandQueue &m_uiToMqttQueue;
   cmd::CommandQueue &m_mqttToUiQueue;
@@ -169,14 +185,19 @@ private:
     TopicNode *parent = nullptr;
     std::unique_ptr<PayloadRing> log;
   };
+  std::unordered_map<std::string, TopicNode *> m_topicIndex;
   TopicNode *m_selectedNode = nullptr;
   bool m_running{true};
   bool m_searchActive{false};
+  bool m_uiDirty{false};
+  void drawMetricsOnly();
   void drawUI();
   void drawTitles();
   void drawTopics();
   void drawPayload();
   void drawTopControls();
+  void drawMetrics();
+  void updateTreeLayout(TopicNode *node, int &row);
   void collapseTopics();
   void topControlKeyHandler(int inputKey);
   void moveTopControlSelection(int direction);
@@ -190,13 +211,7 @@ private:
   void handleCmd(const cmd::Command &cmd);
   static std::string timestamp(std::chrono::system_clock::time_point timestamp);
   static std::vector<std::string> formatPayload(const std::string &raw);
-  //* createNewWindow(int height, int width, int starty, int startx);
-  // windows for top/left/right panes
-  WINDOW *m_leftWinParent{nullptr};
-  WINDOW *m_leftWin{nullptr};
-  WINDOW *m_rightWinParent{nullptr};
-  WINDOW *m_rightWin{nullptr};
-  WINDOW *m_topWin{nullptr};
+
   SelectedWindow m_selectedWindow{TOP};
   void collapseAllChildren(TopicNode *node);
   void drawTopicNode(TopicNode *node, int &row, int depth);

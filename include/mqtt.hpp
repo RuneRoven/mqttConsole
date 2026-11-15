@@ -2,6 +2,7 @@
 #include "cmd.hpp"
 #include "data.hpp"
 #include "json.hpp"
+#include "metrics.hpp"
 #include <cstdint>
 #include <fstream>
 #include <mqtt/client.h>
@@ -15,6 +16,7 @@ public:
              SharedData &sharedData);
   ~MqttClient();
   void run();
+  ThreadCpuMeter cpuMeter{};
 
 private:
   enum ConnOpts : std::uint8_t {

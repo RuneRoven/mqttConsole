@@ -10,7 +10,7 @@ int main() {
   cmd::CommandQueue mqttToUiQueue;
   SharedData shared;
   MqttClient mqttClient(uiToMqttQueue, mqttToUiQueue, shared);
-  UI mqttUi(uiToMqttQueue, mqttToUiQueue, shared);
+  UI mqttUi(uiToMqttQueue, mqttToUiQueue, shared, mqttClient.cpuMeter);
   std::thread mqttThread([&mqttClient] { mqttClient.run(); });
   std::thread uiThread([&mqttUi] { mqttUi.run(); });
   uiThread.join();

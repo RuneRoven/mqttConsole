@@ -96,10 +96,10 @@ void MqttClient::run() {
         break;
       }
     }
+    cpuMeter.tick();
     std::this_thread::sleep_for(std::chrono::milliseconds(MqttSleep));
   }
 }
-
 bool MqttClient::connect(std::string &errorMessage) {
   try {
     mqtt::connect_response rsp = m_client->connect(m_connOpts);
@@ -127,5 +127,5 @@ void MqttClient::disconnect() {
     m_client->disconnect();
   }
   m_connected = false;
-  m_mqttToUiQueue.send(cmd::CmdType::CmdDisconnect);
+  m_mqttToUiQueue.send(cmd::CmdType::StatusDisconnected);
 }

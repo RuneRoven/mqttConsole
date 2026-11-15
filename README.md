@@ -1,6 +1,6 @@
 # MQTT Console Client
 
-This is a simple console-based MQTT client written in C++ using the Eclipse Paho library and ncurses for the UI.
+This is a small console-based MQTT client written in C++ using the Eclipse Paho library and ncurses for the UI. The ui and usage is inspired on the great and widely used [MQTT Explorer](https://mqtt-explorer.com/) by Thomas Nordquist. The aim is simplicity and perfomance, so no external dependencies/libraries unless absolutely necessary and i have tried to make all parts as performant as possible. I wanted to keep the binary as small as possible and my initial use case was to have a small console based mqtt browser to test mqtt broker connectivity from inside a docker container.
 
 # Usage
 change the the file to executable and run using:
@@ -10,13 +10,12 @@ chmod +x mqtt_console
 ```
 
 use the client_config.json to add default settings if you like. Else change the settings in the program.
-Settings can oly be changed when disconnected, except log limit.
+Settings can only be changed when disconnected, except log limit.
 Use TAB to switch between the windows.
 If the right window with values is selected you can press SPACE to pause the UI if you want the values to be still.
 Ctrl+Q exits the program.
 
 ## TODO
-* Search function
 * publish function
 * help section
 
@@ -24,13 +23,26 @@ Ctrl+Q exits the program.
 - Eclipse Paho C++ MQTT Library
 - ncurses
 
+# Fetching the binary and run
+## Alpine (busybox wget) or anything with wget
+```bash 
+wget -qO mqtt_console https://github.com/OWNER/REPO/releases/latest/download/mqtt_console-static-x86_64 && chmod +x mqtt_console
+```
+## with curl
+```bash
+curl -fsSL -o mqtt_console https://github.com/OWNER/REPO/releases/latest/download/mqtt_console-static-x86_64 && chmod +x mqtt_console
+```
 ## Testing
 ```bash
 rm -rf /tmp/mqttConsole_build
 bash build.sh /tmp/mqttConsole_build
 ctest --test-dir /tmp/mqttConsole_build --output-on-failure
 ```
-
+## Local test for alpine
+```bash
+chmod +x mqtt_console-static-x86_64
+docker run --rm -it -v "$PWD/mqtt_console-static-x86_64":/m alpine:3.20 /m
+```
 ## Debug
 ```bash
 bash build.sh /tmp/mqttConsole_build_debug -DCMAKE_BUILD_TYPE=Debug

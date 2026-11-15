@@ -19,7 +19,11 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # Add an option to enable static linking
-option(STATIC_LINKING "Enable static linking" OFF)
+#option(STATIC_LINKING "Enable static linking" OFF)
+option(STATIC_PAHO "Link Paho statically, system libraries dynamically" OFF)
+if(STATIC_PAHO)
+    set(USE_STATIC_PAHO ON)
+endif()
 
 if(STATIC_LINKING)
     message(STATUS "Building with static linking")
@@ -142,6 +146,7 @@ add_executable(mqtt_console
     src/main.cpp
     src/ui.cpp
     src/mqtt.cpp
+    src/payload_ring.cpp
 )
 
 # Include directories for mqtt_console
@@ -201,24 +206,25 @@ if(NOT Catch2_FOUND)
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(Catch2)
+    list(APPEND CMAKE_MODULE_PATH "${catch2_SOURCE_DIR}/extras")
 else()
     message(STATUS "Catch2 found system-wide")
 endif()
 
-add_executable(json_test tests/json_test.cpp)
-target_include_directories(json_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(json_test PRIVATE Catch2::Catch2WithMain)
-
-# Lets CTest discover each TEST_CASE as its own individually-runnable test,
-# rather than the whole binary showing up as one pass/fail unit. A system
-# install of Catch2 already wires this up via its own CMake config; only do
-# it manually when we fetched the source ourselves.
-if(NOT Catch2_FOUND)
-    list(APPEND CMAKE_MODULE_PATH ${Catch2_SOURCE_DIR}/extras)
-endif()
+include(Catch)
 include(CTest)
 include(Catch)
-catch_discover_tests(json_test)
+add_executable(unit_tests
+              tests/json_test.cpp
+              tests/ring_test.cpp
+              src/payload_ring.cpp
+              tests/shared_data_test.cpp)
+target_include_directories(unit_tests PRIVATE
+                          ${CMAKE_SOURCE_DIR}/src
+                          ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(unit_tests PRIVATE
+                      Catch2::Catch2WithMain)
+catch_discover_tests(unit_tests)
 
 # --- Install rules ---
 # Default prefix is /usr/local, so /usr/local/bin ends up on PATH on virtually

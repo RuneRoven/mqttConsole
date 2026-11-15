@@ -8,7 +8,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
 namespace json {
 class JsonValue {
 public:

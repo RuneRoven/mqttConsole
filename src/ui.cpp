@@ -1,6 +1,10 @@
 #include "ui.hpp"
+#include "metrics.hpp"
+#include "mqtt.hpp"
 #include <chrono>
+#include <cmath>
 #include <cmd.hpp>
+#include <cstdint>
 #include <format>
 #include <json.hpp>
 #include <ncurses.h>
@@ -10,6 +14,7 @@
 #include <thread>
 #include <unistd.h>
 inline size_t g_maxLogSize = MaxLogSize;
+constexpr int ThreadSleep = 50;
 void disableFlowControl() {
   termios tio{};
   if (tcgetattr(STDIN_FILENO, &tio) != 0) {
@@ -18,53 +23,6 @@ void disableFlowControl() {
   tio.c_iflag &= ~static_cast<tcflag_t>(IXON);
   tcsetattr(STDIN_FILENO, TCSANOW, &tio);
 }
-PayloadRing::PayloadRing(size_t cap)
-    : m_capacity(cap), m_buffer(cap), m_head(0), m_size(0) {}
-void PayloadRing::push(const std::string &value) {
-  if (m_capacity == 0)
-    return;
-
-  // compute index of previous stored item
-  size_t prev = (m_head + m_capacity - 1) % m_capacity;
-
-  // suppress duplicates
-  if (m_size > 0 && m_buffer[prev] == value)
-    return;
-
-  // write new value
-  m_buffer[m_head] = value;
-
-  // advance head
-  m_head = (m_head + 1) % m_capacity;
-
-  // increase size up to capacity
-  if (m_size < m_capacity)
-    m_size++;
-}
-
-const std::string &PayloadRing::operator[](size_t index) const {
-  size_t physicalIndex = (m_head + m_capacity - 1 - index) % m_capacity;
-  return m_buffer[physicalIndex];
-}
-
-size_t PayloadRing::size() const { return m_size; }
-size_t PayloadRing::capacity() const { return m_capacity; }
-void PayloadRing::resize(size_t newCap) {
-  if (newCap == m_capacity)
-    return;
-
-  std::vector<std::string> newBuf(newCap);
-
-  size_t copyCount = std::min(m_size, newCap);
-  for (size_t i = 0; i < copyCount; i++)
-    newBuf[i] = (*this)[m_size - copyCount + i];
-
-  m_buffer = std::move(newBuf);
-  m_capacity = newCap;
-  m_size = copyCount;
-  m_head = copyCount % newCap;
-}
-
 std::vector<std::string> UI::formatPayload(const std::string &raw) {
   std::string text;
   if (auto pretty = json::tryPrettyPrintJson(raw)) {
@@ -84,98 +42,125 @@ std::vector<std::string> UI::formatPayload(const std::string &raw) {
   return lines;
 }
 UI::UI(cmd::CommandQueue &uiToMqttQueue, cmd::CommandQueue &mqttToUiQueue,
-       SharedData &sharedData)
+       SharedData &sharedData, const ThreadCpuMeter &mqttCpuMeter)
     : m_uiToMqttQueue(uiToMqttQueue), m_mqttToUiQueue(mqttToUiQueue),
-      m_sharedData(sharedData) {
-  // initialize ncurses
+      m_sharedData(sharedData), m_mqttCpuMeter(mqttCpuMeter) {
+  // 1. Initialize ncurses
   initscr();
   cbreak();
   noecho();
   keypad(stdscr, TRUE);
   nodelay(stdscr, TRUE);
   curs_set(0);
-  // create windows
+  refresh(); // Ensures stdscr is initialized in the virtual buffer
 
-  // int maxy = m_screenWidth, maxx = m_screenHeight;
-  getmaxyx(stdscr, m_screenHeight, m_screenWidth);
-  int topHeight = std::max<int>(3, m_screenWidth / WinProps::WinTopHeightMin);
-  int leftw = std::max<int>(WinProps::WinLeftWidthMin, m_screenHeight / 4);
-  if (has_colors()) {
-    start_color();
-    use_default_colors();
-    init_pair(ColorPairs::SelectedLeftRow, COLOR_WHITE,
-              COLOR_MAGENTA); // selected left row
-    init_pair(ColorPairs::Connected, COLOR_BLACK, COLOR_GREEN); // connected
-    init_pair(ColorPairs::Disconnected, COLOR_WHITE,
-              COLOR_RED); // disconnected/error
-    init_pair(ColorPairs::SelectedTopControl, COLOR_BLACK,
-              COLOR_YELLOW); // selected top control
-  }
-  m_topWin = newwin(topHeight, m_screenHeight, 0, 0);
-  m_leftWinParent = newwin(m_screenWidth - topHeight, leftw, topHeight, 0);
-  m_rightWinParent = newwin(m_screenWidth - topHeight, m_screenHeight - leftw,
-                            topHeight, leftw);
-  getmaxyx(m_rightWinParent, m_rightWindowParentHeight,
-           m_rightWindowParentWidth);
-  m_rightWin =
-      newwin(m_rightWindowParentHeight - (m_childScreenOffset * 2),
-             m_rightWindowParentWidth - (m_childScreenOffset * 2),
-             topHeight + m_childScreenOffset, leftw + m_childScreenOffset);
-  getmaxyx(m_rightWin, m_rightWindowHeight, m_rightWindowWidth);
-  getmaxyx(m_leftWinParent, m_leftWindowParentHeight, m_leftWindowParentWidth);
-  m_leftWin = newwin(m_leftWindowParentHeight - (m_childScreenOffset * 2),
-                     m_leftWindowParentWidth - (m_childScreenOffset * 2),
-                     topHeight + m_childScreenOffset, m_childScreenOffset);
-  getmaxyx(m_topWin, m_topWindowHeight, m_topWindowWidth);
-  getmaxyx(m_leftWin, m_leftWindowHeight, m_leftWindowWidth);
+  // 2. Setup colors and create layout
+  initColors();
+  initWindows();
 }
 UI::~UI() {
-  if (m_topWin != nullptr) {
-    delwin(m_topWin);
-    m_topWin = nullptr;
-  }
-  if (m_leftWin != nullptr) {
-    delwin(m_leftWin);
-    m_leftWin = nullptr;
-  }
-  if (m_rightWin != nullptr) {
-    delwin(m_rightWin);
-    m_rightWin = nullptr;
-  }
+  destroyWindows();
   endwin();
+}
+void UI::initColors() {
+  if (!has_colors()) {
+    return;
+  }
+
+  start_color();
+  use_default_colors();
+  init_pair(ColorPairs::SelectedLeftRow, COLOR_WHITE, COLOR_MAGENTA);
+  init_pair(ColorPairs::Connected, COLOR_BLACK, COLOR_GREEN);
+  init_pair(ColorPairs::Disconnected, COLOR_WHITE, COLOR_RED);
+  init_pair(ColorPairs::SelectedTopControl, COLOR_BLACK, COLOR_YELLOW);
+}
+UI::WindowBox UI::createWindow(int height, int width, int startY, int startX) {
+  WindowBox box;
+  // Ensure height and width are at least 1 so newwin never fails on tiny
+  // terminals
+  box.win = newwin(std::max(1, height), std::max(1, width), startY, startX);
+  if (box.win) {
+    getmaxyx(box.win, box.height, box.width);
+  }
+  return box;
+}
+UI::WindowBox UI::createPaddedChild(const WindowBox &parent, int parentY,
+                                    int parentX, int offset) {
+  int innerH = parent.height - (offset * 2);
+  int innerW = parent.width - (offset * 2);
+  return createWindow(innerH, innerW, parentY + offset, parentX + offset);
+}
+void UI::destroyWindows() {
+  // Always destroy inner child windows before their parent border windows
+  m_leftWin.destroy();
+  m_rightWin.destroy();
+  m_leftWinParent.destroy();
+  m_rightWinParent.destroy();
+  m_topWin.destroy();
+  m_bottomWin.destroy();
+}
+void UI::initWindows() {
+  destroyWindows(); // Guarantees a clean slate
+
+  // Remember: ncurses always uses (y, x) -> (height, width)
+  getmaxyx(stdscr, m_screenHeight, m_screenWidth);
+
+  int topHeight = std::max<int>(3, m_screenHeight / WinProps::WinTopHeightMin);
+  int bottomHeight =
+      3; // You can swap this for a WinProps constant later if you'd like
+  int middleHeight = std::max(1, m_screenHeight - topHeight - bottomHeight);
+
+  int leftWidth = std::max<int>(WinProps::WinLeftWidthMin, m_screenWidth / 4);
+  int rightWidth = std::max(1, m_screenWidth - leftWidth);
+
+  // 1. Top and Bottom bars
+  m_topWin = createWindow(topHeight, m_screenWidth, 0, 0);
+  m_bottomWin =
+      createWindow(bottomHeight, m_screenWidth, topHeight + middleHeight, 0);
+
+  // 2. Left pane (parent border + padded child)
+  m_leftWinParent = createWindow(middleHeight, leftWidth, topHeight, 0);
+  m_leftWin =
+      createPaddedChild(m_leftWinParent, topHeight, 0, m_childScreenOffset);
+
+  // 3. Right pane (parent border + padded child)
+  m_rightWinParent =
+      createWindow(middleHeight, rightWidth, topHeight, leftWidth);
+  m_rightWin = createPaddedChild(m_rightWinParent, topHeight, leftWidth,
+                                 m_childScreenOffset);
 }
 void UI::drawTitles() {
   if (m_connected)
-    mvwprintw(m_topWin, 0, 2, " Connected");
+    mvwprintw(m_topWin.win, 0, 2, " Connected");
   else
-    mvwprintw(m_topWin, 0, 2, " Disconnected");
+    mvwprintw(m_topWin.win, 0, 2, " Disconnected");
 
-  mvwprintw(m_leftWinParent, 0, 2, " Topics ");
-  mvwprintw(m_rightWinParent, 0, 2, " Messages ");
+  mvwprintw(m_leftWinParent.win, 0, 2, " Topics ");
+  mvwprintw(m_rightWinParent.win, 0, 2, " Messages ");
   if (m_pause) {
-    PausedText.blink(m_rightWinParent);
+    PausedText.blink(m_rightWinParent.win);
   }
   if (m_searchActive) {
-    PausedText.blink(m_leftWinParent);
+    PausedText.blink(m_leftWinParent.win);
   }
   switch (m_selectedWindow) {
   case SelectedWindow::TOP:
-    wattron(m_topWin, A_REVERSE);
+    wattron(m_topWin.win, A_REVERSE);
     if (m_connected)
-      ConnectedText.draw(m_topWin);
+      ConnectedText.draw(m_topWin.win);
     else
-      DisconnectedText.draw(m_topWin);
-    wattroff(m_topWin, A_REVERSE);
+      DisconnectedText.draw(m_topWin.win);
+    wattroff(m_topWin.win, A_REVERSE);
     break;
   case SelectedWindow::LEFT:
-    wattron(m_leftWinParent, A_REVERSE);
-    mvwprintw(m_leftWinParent, 0, 2, " Topics ");
-    wattroff(m_leftWinParent, A_REVERSE);
+    wattron(m_leftWinParent.win, A_REVERSE);
+    mvwprintw(m_leftWinParent.win, 0, 2, " Topics ");
+    wattroff(m_leftWinParent.win, A_REVERSE);
     break;
   case SelectedWindow::RIGHT:
-    wattron(m_rightWinParent, A_REVERSE);
-    mvwprintw(m_rightWinParent, 0, 2, " Messages ");
-    wattroff(m_rightWinParent, A_REVERSE);
+    wattron(m_rightWinParent.win, A_REVERSE);
+    mvwprintw(m_rightWinParent.win, 0, 2, " Messages ");
+    wattroff(m_rightWinParent.win, A_REVERSE);
     break;
   default:
     break;
@@ -208,57 +193,105 @@ void UI::drawTopControls() {
     m_topControls[i].x = xPos;
     usedWidth = int(m_topControls[i].text.length() + xPos);
     if (i == m_currentTopControl && m_selectedWindow == SelectedWindow::TOP) {
-      wattron(m_topWin, A_REVERSE);
-      mvwprintw(m_topWin, yPos, xPos, "%s", m_topControls[i].text.c_str());
-      wattroff(m_topWin, A_REVERSE);
+      wattron(m_topWin.win, A_REVERSE);
+      mvwprintw(m_topWin.win, yPos, xPos, "%s", m_topControls[i].text.c_str());
+      wattroff(m_topWin.win, A_REVERSE);
     } else {
-      mvwprintw(m_topWin, yPos, xPos, "%s", m_topControls[i].text.c_str());
+      mvwprintw(m_topWin.win, yPos, xPos, "%s", m_topControls[i].text.c_str());
     }
   }
 }
-void UI::drawTopicNode(TopicNode *node, int &row, int depth = 0) {
+void UI::drawMetrics() {
+  int usedWidth = 2;
+  int yPos = 1;
+  int xPos = 2; // y is row, x is column
+  const auto &s = m_metrics.stats();
+  double mqttCpu = m_mqttCpuMeter.cpuPercent();
+  double refreshRate =
+      std::round(1000.0 / (double{ThreadSleep} + s.cycleMs)); // NOLINT
+  std::string text = std::format(
+      "CPU Tot: {:.1f}% | CPU UI: {:.1f}% | CPU Mqtt: {:.1f}% | MEM: "
+      "{:.1f} MB | Topics: {} | Rate: {:.0f} msg/s ({} total) | Cycle: {:.2f} "
+      "ms | Fps: {:.2f}",
+      s.totalCpuPercent, s.uiCpuPercent, mqttCpu, s.rssMB, m_topicIndex.size(),
+      s.msgPerSec, s.totalMessages, s.cycleMs, refreshRate);
+
+  mvwprintw(m_bottomWin.win, yPos, xPos, "%s", text.c_str());
+}
+void UI::updateTreeLayout(TopicNode *node, int &row) {
   if (node == nullptr)
     return;
-  // if (row >= maxRows) return; // avoid drawing off-screen
-  if (row >= m_scrollOffset && row < m_scrollOffset + m_leftWindowHeight) {
-    // Calculate where to actually draw it on screen
-    int displayRow = row - m_scrollOffset;
 
+  node->rowNr = row;
+
+  if (m_selectedNode != nullptr) {
+    node->selected = (node == m_selectedNode);
+    if (node->selected) {
+      int delta = row - m_selectedRow;
+      if (delta != 0) {
+        m_selectedRow = row;
+        m_scrollOffset = std::max(0, m_scrollOffset + delta);
+      }
+      // Prevent node to be off screen
+      if (m_selectedRow >= m_scrollOffset + m_leftWin.height) {
+        m_scrollOffset = m_selectedRow - m_leftWin.height + 1;
+      } else if (m_selectedRow < m_scrollOffset) {
+        m_scrollOffset = m_selectedRow;
+      }
+    }
+  } else if (row == m_selectedRow) {
+    node->selected = true;
+    m_selectedNode = node;
+  } else {
+    node->selected = false;
+  }
+
+  row++;
+  m_numberOfVisibleRows = row;
+
+  if (node->expanded) {
+    for (const auto &[_, child] : node->children) {
+      updateTreeLayout(child.get(), row);
+    }
+  }
+}
+void UI::drawTopicNode(TopicNode *node, int &row, int depth) {
+  if (node == nullptr)
+    return;
+
+  // Stop recursion once we pass the bottom edge of the visible window
+  if (row >= m_scrollOffset + m_leftWin.height)
+    return;
+
+  if (row >= m_scrollOffset) {
+    int displayRow = row - m_scrollOffset;
     std::string indent(depth * 2LU, ' '); // 2 spaces per depth
     std::string symbol = " ";
     if (!node->children.empty()) {
       symbol = node->expanded ? "-" : "+";
     }
-    node->rowNr = row;
-
-    if (row == m_selectedRow) {
-      node->selected = true;
-      m_selectedNode = node;
-    } else {
-      node->selected = false;
-    }
 
     if (node->selected)
-      wattron(m_leftWin, A_REVERSE);
-    mvwprintw(m_leftWin, displayRow, 2, "%s%s %s", indent.c_str(),
+      wattron(m_leftWin.win, A_REVERSE);
+    mvwprintw(m_leftWin.win, displayRow, 2, "%s%s %s", indent.c_str(),
               symbol.c_str(), node->name.c_str());
     if (node->selected)
-      wattroff(m_leftWin, A_REVERSE);
-    if (m_searchActive) {
-      if (node->searchStart != -1) {
-        wattron(m_leftWin, A_REVERSE);
-        mvwprintw(
-            m_leftWin, displayRow, 4 + node->searchStart + int(indent.length()),
-            "%s",
-            node->name.substr(node->searchStart, node->searchEnd).c_str());
-        wattroff(m_leftWin, A_REVERSE);
-      }
+      wattroff(m_leftWin.win, A_REVERSE);
+
+    if (m_searchActive && node->searchStart != -1) {
+      wattron(m_leftWin.win, A_REVERSE);
+      mvwprintw(m_leftWin.win, displayRow,
+                4 + node->searchStart + static_cast<int>(indent.length()), "%s",
+                node->name.substr(node->searchStart, node->searchEnd).c_str());
+      wattroff(m_leftWin.win, A_REVERSE);
     }
   }
+
   row++;
-  m_numberOfVisibleRows = row;
   if (node->expanded) {
     for (const auto &[_, child] : node->children) {
+      if (row >= m_scrollOffset + m_leftWin.height)
+        break;
       drawTopicNode(child.get(), row, depth + 1);
     }
   }
@@ -276,8 +309,8 @@ void UI::drawPayload() {
     return;
 
   const int col = 1;
-  const int maxRows = m_rightWindowHeight - 1;
-  const int maxCols = m_rightWindowWidth - col - 1;
+  const int maxRows = m_rightWin.height - 1;
+  const int maxCols = m_rightWin.width - col - 1;
   if (maxRows <= 0 || maxCols <= 0)
     return;
 
@@ -292,7 +325,7 @@ void UI::drawPayload() {
       size_t pos = 0;
       while (pos < line.size() && displayRow < maxRows) {
         size_t chunkLen = std::min((size_t)maxCols, line.size() - pos);
-        mvwaddnstr(m_rightWin, displayRow, col, line.c_str() + pos,
+        mvwaddnstr(m_rightWin.win, displayRow, col, line.c_str() + pos,
                    (int)chunkLen);
         displayRow++;
         pos += chunkLen;
@@ -307,7 +340,7 @@ void UI::drawPayload() {
         maxRows > 0) {
       std::string header =
           "Last update: " + timestamp(m_selectedNode->lastTimestamp);
-      mvwaddnstr(m_rightWin, 0, col, header.c_str(), maxCols);
+      mvwaddnstr(m_rightWin.win, 0, col, header.c_str(), maxCols);
       startRow = 1;
     }
     drawLines(m_selectedNode->payloadLines, startRow);
@@ -316,69 +349,108 @@ void UI::drawPayload() {
   }
 }
 void UI::drawTopics() {
+  if (!m_topicTree)
+    return;
+  int layoutRow = 0;
+  m_numberOfVisibleRows = 0;
+  updateTreeLayout(m_topicTree.get(), layoutRow);
   int row = 0;
   drawTopicNode(m_topicTree.get(), row, 0);
 }
+void UI::drawMetricsOnly() {
+  if (m_bottomWin.win == nullptr)
+    return;
+
+  werase(m_bottomWin.win);
+  box(m_bottomWin.win, 0, 0);
+  drawMetrics();
+  wnoutrefresh(m_bottomWin.win);
+  doupdate();
+}
 void UI::drawUI() {
+  int newH = 0;
+  int newW = 0;
+  getmaxyx(stdscr, newH, newW);
+
+  if (m_needsLayout || newH != m_screenHeight || newW != m_screenWidth) {
+    m_uiDirty = true;
+    m_needsLayout = false;
+    clear(); // Clears artifacts left behind on stdscr after shrinking
+    wnoutrefresh(stdscr);
+    updateLayout();
+  }
+
+  if (m_uiDirty) {
+
+    // Group windows for batch operations (order matters: parents before
+    // children!)
+    std::array<WINDOW *, 6> allWindows = {m_topWin.win,         m_bottomWin.win,
+                                          m_leftWinParent.win,  m_leftWin.win,
+                                          m_rightWinParent.win, m_rightWin.win};
+
+    std::array<WINDOW *, 4> borderedWindows = {m_topWin.win, m_bottomWin.win,
+                                               m_leftWinParent.win,
+                                               m_rightWinParent.win};
+
+    // 1. Erase all virtual buffers
+    for (WINDOW *win : allWindows) {
+      if (win != nullptr)
+        werase(win);
+    }
+
+    // 2. Draw borders on outer/parent windows
+    for (WINDOW *win : borderedWindows) {
+      if (win != nullptr)
+        box(win, 0, 0);
+    }
+
+    // 3. Draw content
+    drawTitles();
+    drawTopControls();
+    drawTopics();
+    if (!m_pause) {
+      drawPayload();
+    }
+    drawMetrics(); // Ready whenever you want to draw into m_bottomWin.win
+
+    // 4. Stage all layers and flush once to terminal
+    for (WINDOW *win : allWindows) {
+      if (win != nullptr)
+        wnoutrefresh(win);
+    }
+    doupdate();
+  } else {
+    drawMetricsOnly();
+  }
+}
+void UI::updateLayout() {
   getmaxyx(stdscr, m_screenHeight, m_screenWidth);
-  int leftw = std::max<int>(WinProps::WinLeftWidthMin, m_screenWidth / 4);
 
-  // resize top/left/right windows to match current terminal size
-  if (m_topWin != nullptr) {
-    wresize(m_topWin, WinProps::DesiredTopHeight, m_screenWidth);
-    mvwin(m_topWin, 0, 0);
-  }
-  int leftHeight = std::max(3, m_screenHeight - WinProps::DesiredTopHeight);
-  if (m_leftWinParent != nullptr) {
-    wresize(m_leftWinParent, leftHeight, leftw);
-    mvwin(m_leftWinParent, WinProps::DesiredTopHeight, 0);
-  }
-  if (m_leftWin != nullptr) {
-    wresize(m_leftWin, leftHeight - (m_childScreenOffset * 2),
-            leftw - (m_childScreenOffset * 2));
-    mvwin(m_leftWin, WinProps::DesiredTopHeight + m_childScreenOffset,
-          m_childScreenOffset);
-  }
-  if (m_rightWinParent != nullptr) {
-    wresize(m_rightWinParent, leftHeight, m_screenWidth - leftw);
-    mvwin(m_rightWinParent, WinProps::DesiredTopHeight, leftw);
-  }
-  if (m_rightWin != nullptr) {
-    wresize(m_rightWin, m_rightWindowParentHeight - (m_childScreenOffset * 2),
-            m_rightWindowParentWidth - (m_childScreenOffset * 2));
-    mvwin(m_rightWin, WinProps::DesiredTopHeight + m_childScreenOffset,
-          leftw + m_childScreenOffset);
-  }
+  int topHeight = WinProps::DesiredTopHeight; // Consistent across init & resize
+  int bottomHeight = 3; // Or WinProps::DesiredBottomHeight
+  int middleHeight = std::max(3, m_screenHeight - topHeight - bottomHeight);
 
-  // windows
-  werase(m_topWin);
-  werase(m_leftWinParent);
-  werase(m_leftWin);
-  werase(m_rightWinParent);
-  werase(m_rightWin);
-  box(m_topWin, 0, 0);
-  box(m_leftWinParent, 0, 0);
-  box(m_rightWinParent, 0, 0);
+  int leftWidth = std::max<int>(WinProps::WinLeftWidthMin, m_screenWidth / 4);
+  int rightWidth = std::max(3, m_screenWidth - leftWidth);
 
-  // title
-  drawTitles();
-  drawTopControls();
-  drawTopics();
-  if (!m_pause) {
-    drawPayload();
-  }
-  wrefresh(m_topWin);
-  wrefresh(m_leftWinParent);
-  wrefresh(m_leftWin);
-  wrefresh(m_rightWinParent);
-  wrefresh(m_rightWin);
+  // 1. Top & Bottom bars
+  m_topWin.resizeAndMove(topHeight, m_screenWidth, 0, 0);
+  m_bottomWin.resizeAndMove(bottomHeight, m_screenWidth,
+                            topHeight + middleHeight, 0);
 
-  getmaxyx(m_leftWinParent, m_leftWindowParentHeight, m_leftWindowParentWidth);
-  getmaxyx(m_leftWin, m_leftWindowHeight, m_leftWindowWidth);
-  getmaxyx(m_topWin, m_topWindowHeight, m_topWindowWidth);
-  getmaxyx(m_rightWinParent, m_rightWindowParentHeight,
-           m_rightWindowParentWidth);
-  getmaxyx(m_rightWin, m_rightWindowHeight, m_rightWindowWidth);
+  // 2. Left pane (parent + padded child)
+  m_leftWinParent.resizeAndMove(middleHeight, leftWidth, topHeight, 0);
+  m_leftWin.resizeAndMove(middleHeight - (m_childScreenOffset * 2),
+                          leftWidth - (m_childScreenOffset * 2),
+                          topHeight + m_childScreenOffset, m_childScreenOffset);
+
+  // 3. Right pane (parent + padded child)
+  m_rightWinParent.resizeAndMove(middleHeight, rightWidth, topHeight,
+                                 leftWidth);
+  m_rightWin.resizeAndMove(middleHeight - (m_childScreenOffset * 2),
+                           rightWidth - (m_childScreenOffset * 2),
+                           topHeight + m_childScreenOffset,
+                           leftWidth + m_childScreenOffset);
 }
 void UI::displayError(const std::string &msg) const {
   // Create a 2-row popup window
@@ -593,42 +665,52 @@ void UI::editLogLimit() {
 void UI::leftControlKeyHandler(int inputKey) {
   if (!m_topicTree)
     return;
+
   switch (inputKey) {
   case Keys::Down:
     if (m_selectedRow + 1 >= m_numberOfVisibleRows)
       break;
+    m_selectedNode = nullptr; // Release lock
     m_selectedRow++;
-    if (m_selectedRow >= m_scrollOffset + m_leftWindowHeight)
-      m_scrollOffset = m_selectedRow - m_leftWindowHeight + 1;
+    if (m_selectedRow >= m_scrollOffset + m_leftWin.height)
+      m_scrollOffset = m_selectedRow - m_leftWin.height + 1;
     break;
 
   case Keys::Up:
-    if (m_selectedRow > 0)
+    if (m_selectedRow > 0) {
+      m_selectedNode = nullptr; // Release lock
       m_selectedRow--;
+    }
     m_scrollOffset = std::min(m_scrollOffset, m_selectedRow);
     break;
 
   case Keys::Left:
-    if (m_selectedNode->name == "#")
+    if (m_selectedNode == nullptr || m_selectedNode->name == "#")
       break;
     if (m_selectedNode->expanded) {
       m_selectedNode->expanded = false;
-    } else {
-      m_selectedNode->parent->expanded = false;
-      m_selectedRow = m_selectedNode->parent->rowNr;
+      collapseAllChildren(m_selectedNode);
+    } else if (m_selectedNode->parent != nullptr) {
+      TopicNode *parent = m_selectedNode->parent;
+      parent->expanded = false;
+      collapseAllChildren(parent);
+      m_selectedNode = parent; // Move selection to parent
+      m_selectedRow = parent->rowNr;
+      m_scrollOffset = std::min(m_scrollOffset, m_selectedRow);
     }
-    collapseAllChildren(m_selectedNode);
     break;
 
   case Keys::Right:
-  case Keys::Enter: // Enter
-    if (!m_selectedNode->children.empty())
+  case Keys::Enter:
+    if (m_selectedNode != nullptr && !m_selectedNode->children.empty())
       m_selectedNode->expanded = true;
     break;
+
   default:
     break;
   }
 }
+
 void UI::rightControlKeyHandler(int inputKey) {
   if (inputKey == Keys::Space)
     m_pause = !m_pause;
@@ -744,14 +826,28 @@ void UI::collapseTopics() {
 }
 void UI::mergeTreeFromData(
     const std::unordered_map<std::string, PayloadEntry> &data) {
+  if (data.empty())
+    return;
+
   if (!m_topicTree) {
     m_topicTree = std::make_unique<TopicNode>();
     m_topicTree->name = "#";
     m_topicTree->fullPath = "/";
     m_topicTree->expanded = true;
+    m_topicIndex.clear();
   }
 
   for (const auto &[topic, entry] : data) {
+    // Check if topic exists in tree
+    if (auto it = m_topicIndex.find(topic); it != m_topicIndex.end()) {
+      TopicNode *node = it->second;
+      if (node->lastTimestamp != entry.timestamp) {
+        UI::addPayload(node, entry.payload, entry.timestamp);
+      }
+      continue;
+    }
+
+    // Create new branch
     auto parts = splitTopic(topic);
     TopicNode *current = m_topicTree.get();
     std::string path;
@@ -765,24 +861,26 @@ void UI::mergeTreeFromData(
         node->fullPath = path;
         node->expanded = false;
         node->parent = current;
-        current->children.emplace(part, std::move(node));
+        leaf = current->children.emplace(part, std::move(node)).first;
       }
-      current = current->children[part].get();
+      current = leaf->second.get();
     }
+
+    m_topicIndex.emplace(topic, current);
     UI::addPayload(current, entry.payload, entry.timestamp);
   }
 }
-
 void UI::run() {
-  // system("stty -ixon");  // Disable software flow control to capture Ctrl-S
-  // and
-  //  Ctrl-Q
   disableFlowControl();  // capture Ctrl-S and Ctrl-Q as input
   nodelay(stdscr, TRUE); // getch() returns ERR immediately instead of blocking
 
   while (m_running) {
-    m_sharedData.swapBuffers();
-    mergeTreeFromData(m_sharedData.read());
+    auto cycleStart = std::chrono::steady_clock::now();
+
+    if (m_sharedData.swapBuffers()) {
+      mergeTreeFromData(m_sharedData.read());
+      m_uiDirty = true;
+    }
 
     // Drain every key currently queued (handles terminal autorepeat bursts
     // from holding a key down) instead of processing just one per tick.
@@ -846,7 +944,12 @@ void UI::run() {
     if (m_mqttToUiQueue.tryPop(cmd)) {
       UI::handleCmd(cmd);
     }
+    auto cycleEnd = std::chrono::steady_clock::now();
+    double workMs =
+        std::chrono::duration<double, std::milli>(cycleEnd - cycleStart)
+            .count();
 
+    m_metrics.updateUiCycle(workMs, m_sharedData.totalMessages());
     std::this_thread::sleep_for(std::chrono::milliseconds(ThreadSleep));
   }
 }
