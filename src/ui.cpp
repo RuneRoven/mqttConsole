@@ -13,6 +13,7 @@
 #include <termios.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 inline size_t g_maxLogSize = MaxLogSize;
 constexpr int ThreadSleep = 50;
 void disableFlowControl() {
@@ -206,7 +207,7 @@ void UI::drawMetrics() {
   int yPos = 1;
   int xPos = 2; // y is row, x is column
   const auto &s = m_metrics.stats();
-  double mqttCpu = m_mqttCpuMeter.cpuPercent();
+  double mqttCpu = std::max(0.0, s.totalCpuPercent - s.uiCpuPercent);
   double refreshRate =
       std::round(1000.0 / (double{ThreadSleep} + s.cycleMs)); // NOLINT
   std::string text = std::format(
@@ -324,16 +325,20 @@ void UI::drawPayload() {
       }
       size_t pos = 0;
       while (pos < line.size() && displayRow < maxRows) {
-        size_t chunkLen = std::min((size_t)maxCols, line.size() - pos);
+        size_t chunkLen =
+            std::min(static_cast<size_t>(maxCols), line.size() - pos);
         mvwaddnstr(m_rightWin.win, displayRow, col, line.c_str() + pos,
-                   (int)chunkLen);
+                   static_cast<int>(chunkLen));
         displayRow++;
         pos += chunkLen;
       }
     }
   };
 
-  if (!m_selectedNode->payload.empty()) {
+  if (g_maxLogSize > 1 && m_selectedNode->log &&
+      m_selectedNode->log->size() > 0) {
+    drawLines(*m_selectedNode->log, 0);
+  } else if (!m_selectedNode->payload.empty()) {
     int startRow = 0;
     if (m_selectedNode->lastTimestamp !=
             std::chrono::system_clock::time_point{} &&
@@ -343,11 +348,12 @@ void UI::drawPayload() {
       mvwaddnstr(m_rightWin.win, 0, col, header.c_str(), maxCols);
       startRow = 1;
     }
-    drawLines(m_selectedNode->payloadLines, startRow);
-  } else if (m_selectedNode->log) {
-    drawLines(*m_selectedNode->log, 0);
+    std::vector<std::string> payloadLines =
+        formatPayload(m_selectedNode->payload);
+    drawLines(payloadLines, startRow);
   }
 }
+
 void UI::drawTopics() {
   if (!m_topicTree)
     return;
@@ -650,7 +656,6 @@ void UI::editSelectedField() {
     return;
   }
 }
-
 void UI::editLogLimit() {
   stringInputPopup(m_topControls[TopControlKeys::LogLimit].text,
                    m_topControls[TopControlKeys::LogLimitStr].text, true);
@@ -814,8 +819,6 @@ void UI::addPayload(TopicNode *node, const std::string &value,
 
   std::string logLine = UI::timestamp(timestamp) + " :  " + value;
   node->log->push(logLine);
-
-  node->payloadLines = formatPayload(value);
 }
 void UI::collapseTopics() {
   if (!m_topicTree)

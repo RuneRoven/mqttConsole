@@ -178,8 +178,6 @@ private:
     int searchEnd{-1};
     bool expanded = false;
     bool selected = false;
-    std::vector<std::string> payloadLines;
-    bool payloadParsed = false;
     int rowNr = 0;
     std::map<std::string, std::unique_ptr<TopicNode>> children;
     TopicNode *parent = nullptr;
