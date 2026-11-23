@@ -45,6 +45,7 @@ public:
     m_queue.emplace(Command{type, std::monostate{}});
     m_cv.notify_one();
   }
+  void send(CmdType type, const char *value) { send(type, std::string(value)); }
   Command pop() {
     std::unique_lock<std::mutex> lock(m_mtx);
     m_cv.wait(lock, [this] { return !m_queue.empty(); }); // Wait for a command

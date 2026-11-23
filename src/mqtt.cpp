@@ -58,11 +58,10 @@ void MqttClient::run() {
         }
 
         if (MqttClient::connect(errorMessage)) {
-          cmd::Command cmdSend;
           m_mqttToUiQueue.send(cmd::CmdType::StatusConnected);
         } else {
-          cmd::Command cmdSend;
-          m_mqttToUiQueue.send(cmd::CmdType::StatusFailed);
+          m_mqttToUiQueue.send(cmd::CmdType::StatusFailed,
+                               std::move(errorMessage));
         }
         break;
       case cmd::CmdType::CmdDisconnect:
@@ -114,12 +113,18 @@ bool MqttClient::connect(std::string &errorMessage) {
       }
       return true;
     }
-  } catch (const mqtt::exception &exc) {
+
+    // Explicitly set errorMessage if is_connected() is false
+    errorMessage = "Broker refused connection (not connected)";
+    m_connected = false;
+    return false;
+
+  } catch (const std::exception
+               &exc) { // Catches mqtt::exception and any std::exception
     errorMessage = exc.what();
     m_connected = false;
     return false;
   }
-  return false;
 }
 
 void MqttClient::disconnect() {

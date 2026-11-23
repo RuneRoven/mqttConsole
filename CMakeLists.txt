@@ -18,11 +18,16 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# Add an option to enable static linking
-#option(STATIC_LINKING "Enable static linking" OFF)
+# STATIC_LINKING: fully static executable (use it on musl/Alpine).
+# STATIC_PAHO:    only Paho is linked statically; libc, OpenSSL and ncurses stay
+#                 dynamic. Without it a "dynamic" build would depend on
+#                 libpaho-*.so files that only exist in the build directory.
+option(STATIC_LINKING "Fully static executable" OFF)
 option(STATIC_PAHO "Link Paho statically, system libraries dynamically" OFF)
-if(STATIC_PAHO)
+if(STATIC_LINKING OR STATIC_PAHO)
     set(USE_STATIC_PAHO ON)
+    # Static libraries end up inside a (usually position-independent) executable.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 
 if(STATIC_LINKING)
@@ -38,7 +43,7 @@ endif()
 # --- Paho MQTT C++ ---
 include(FetchContent)
 # Try to find Paho MQTT C++ system-wide
-if(STATIC_LINKING)
+if(USE_STATIC_PAHO)
     message(STATUS "Forcing Paho MQTT C++ static build from source...")
     FetchContent_Declare(
         paho_mqtt_cpp
@@ -147,6 +152,7 @@ add_executable(mqtt_console
     src/ui.cpp
     src/mqtt.cpp
     src/payload_ring.cpp
+    src/topic_tree.cpp
 )
 
 # Include directories for mqtt_console
@@ -157,8 +163,27 @@ target_include_directories(mqtt_console
     ${PAHO_MQTT_CPP_INCLUDE_DIRS}
 )
 
+# --- Version baked into the binary ---
+# CI passes -DAPP_VERSION=<release tag>. For local builds fall back to
+# `git describe`, then to "unknown".
+set(APP_VERSION "" CACHE STRING "Version string baked into the binary")
+if(NOT APP_VERSION)
+    execute_process(
+        COMMAND git describe --tags --always --dirty
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE APP_VERSION
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+endif()
+if(NOT APP_VERSION)
+    set(APP_VERSION "unknown")
+endif()
+message(STATUS "mqtt_console version: ${APP_VERSION}")
+target_compile_definitions(mqtt_console PRIVATE APP_VERSION="${APP_VERSION}")
 
-if(STATIC_LINKING)
+
+if(USE_STATIC_PAHO)
     target_link_libraries(mqtt_console
         PRIVATE
         paho-mqttpp3-static  # Use the static target name
@@ -168,8 +193,6 @@ if(STATIC_LINKING)
         crypto
         Threads::Threads
     )
-    # Force static linking for the final executable
-    set_target_properties(mqtt_console PROPERTIES LINK_FLAGS "-static")
 else()
     target_link_libraries(mqtt_console
         PRIVATE
@@ -181,6 +204,10 @@ else()
         crypto
         Threads::Threads
     )
+endif()
+if(STATIC_LINKING)
+    # Force static linking for the final executable
+    set_target_properties(mqtt_console PROPERTIES LINK_FLAGS "-static")
 endif()
 
 
