@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <format>
 
+namespace ui {
 std::string
 TopicTree::formatTimestamp(std::chrono::system_clock::time_point timestamp) {
   auto timeMs = std::chrono::floor<std::chrono::milliseconds>(timestamp);
@@ -287,3 +288,4 @@ void TopicTree::drawNode(const WindowBox &win, TopicNode *node, int &row,
     }
   }
 }
+} // namespace ui

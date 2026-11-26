@@ -8,8 +8,8 @@
 #include <ncurses.h>
 #include <string>
 #include <string_view>
-#include <vector>
 
+namespace ui {
 class UI {
 public:
   UI(cmd::CommandQueue &uiToMqttQueue, cmd::CommandQueue &mqttToUiQueue,
@@ -220,10 +220,6 @@ private:
   void initWindows();
   void destroyWindows();
   void updateLayout();
-  WindowBox createWindow(int height, int width, int startY, int startX) const;
-  WindowBox createPaddedChild(const WindowBox &parent, int parentY, int parentX,
-                              int offset) const;
-  WindowBox createCenteredPopup(int desiredHeight, int desiredWidth) const;
 
   // Popups
   void displayHelp() const;
@@ -247,6 +243,5 @@ private:
   void editLogLimit();
   void rightControlKeyHandler(int inputKey);
   void handleCmd(const cmd::Command &cmd);
-
-  static std::vector<std::string> formatPayload(const std::string &raw);
 };
+} // namespace ui

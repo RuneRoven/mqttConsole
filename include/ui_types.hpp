@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
+namespace ui {
 enum Keys : std::uint16_t {
   CtrlF = 6,
   Tab = 9,
@@ -59,3 +60,4 @@ inline constexpr TextElement
 
     // Popup window
     TxtError{0, 2, "ERROR"};
+} // namespace ui

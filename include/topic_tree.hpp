@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+namespace ui {
 class TopicTree {
 public:
   struct TopicNode {
@@ -65,3 +66,4 @@ private:
   int m_numberOfVisibleRows{0};
   int m_scrollOffset{0};
 };
+} // namespace ui

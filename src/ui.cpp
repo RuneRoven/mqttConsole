@@ -17,8 +17,10 @@
 #include <unistd.h>
 #include <vector>
 
+namespace ui {
 constexpr int ThreadSleep = 50;
 
+// helpers
 void disableFlowControl() {
   termios tio{};
   if (tcgetattr(STDIN_FILENO, &tio) != 0) {
@@ -27,8 +29,7 @@ void disableFlowControl() {
   tio.c_iflag &= ~static_cast<tcflag_t>(IXON);
   tcsetattr(STDIN_FILENO, TCSANOW, &tio);
 }
-
-std::vector<std::string> UI::formatPayload(const std::string &raw) {
+std::vector<std::string> formatPayload(const std::string &raw) {
   std::string text;
   if (auto pretty = json::tryPrettyPrintJson(raw)) {
     text = std::move(*pretty);
@@ -45,6 +46,26 @@ std::vector<std::string> UI::formatPayload(const std::string &raw) {
     lines.push_back(std::move(line));
   }
   return lines;
+}
+void drawWrappedLines(WINDOW *win, const auto &lines, int startRow, int maxRows,
+                      int maxCols) {
+  constexpr int Col = 1;
+  int displayRow = startRow;
+
+  for (std::size_t i = 0; i < lines.size() && displayRow < maxRows; ++i) {
+    const std::string &line = lines[i];
+    if (line.empty()) {
+      displayRow++;
+      continue;
+    }
+    for (std::size_t pos = 0; pos < line.size() && displayRow < maxRows;
+         pos += static_cast<std::size_t>(maxCols)) {
+      std::size_t chunkLen =
+          std::min(static_cast<std::size_t>(maxCols), line.size() - pos);
+      mvwaddnstr(win, displayRow++, Col, line.c_str() + pos,
+                 static_cast<int>(chunkLen));
+    }
+  }
 }
 
 UI::UI(cmd::CommandQueue &uiToMqttQueue, cmd::CommandQueue &mqttToUiQueue,
@@ -65,12 +86,10 @@ UI::UI(cmd::CommandQueue &uiToMqttQueue, cmd::CommandQueue &mqttToUiQueue,
   initColors();
   initWindows();
 }
-
 UI::~UI() {
   destroyWindows();
   endwin();
 }
-
 void UI::initColors() {
   if (!has_colors()) {
     return;
@@ -84,35 +103,6 @@ void UI::initColors() {
   init_pair(ColorPairs::GreenAndWhite, COLOR_GREEN, COLOR_WHITE);
   init_pair(ColorPairs::WhiteAndRed, COLOR_WHITE, COLOR_RED);
   init_pair(ColorPairs::BlackAndYellow, COLOR_BLACK, COLOR_YELLOW);
-}
-WindowBox UI::createWindow(int height, int width, int startY,
-                           int startX) const {
-  WindowBox box;
-  // Ensure height and width are at least 1 so newwin never fails on tiny
-  // terminals
-  box.win = newwin(std::max(1, height), std::max(1, width), startY, startX);
-  if (box.win != nullptr) {
-    getmaxyx(box.win, box.height, box.width);
-  }
-  return box;
-}
-WindowBox UI::createPaddedChild(const WindowBox &parent, int parentY,
-                                int parentX, int offset) const {
-  int innerH = parent.height - (offset * 2);
-  int innerW = parent.width - (offset * 2);
-  return createWindow(innerH, innerW, parentY + offset, parentX + offset);
-}
-WindowBox UI::createCenteredPopup(int desiredHeight, int desiredWidth) const {
-  int h = std::clamp(desiredHeight, 3, std::max(3, m_screenHeight - 2));
-  int w = std::clamp(desiredWidth, 6, std::max(6, m_screenWidth - 4));
-  int y = std::max(1, (m_screenHeight - h) / 2);
-  int x = std::max(1, (m_screenWidth - w) / 2);
-
-  WindowBox popup = createWindow(h, w, y, x);
-  if (popup.win != nullptr) {
-    keypad(popup.win, TRUE);
-  }
-  return popup;
 }
 void UI::destroyWindows() {
   // Always destroy inner child windows before their parent border windows
@@ -138,20 +128,20 @@ void UI::initWindows() {
   int rightWidth = std::max(3, m_screenWidth - leftWidth);
 
   // 1. Top and Bottom bars
-  m_topWin = createWindow(topHeight, m_screenWidth, 0, 0);
-  m_bottomWin =
-      createWindow(bottomHeight, m_screenWidth, topHeight + middleHeight, 0);
+  m_topWin = WindowBox::create(topHeight, m_screenWidth, 0, 0);
+  m_bottomWin = WindowBox::create(bottomHeight, m_screenWidth,
+                                  topHeight + middleHeight, 0);
 
   // 2. Left pane (parent border + padded child)
-  m_leftWinParent = createWindow(middleHeight, leftWidth, topHeight, 0);
+  m_leftWinParent = WindowBox::create(middleHeight, leftWidth, topHeight, 0);
   m_leftWin =
-      createPaddedChild(m_leftWinParent, topHeight, 0, m_childScreenOffset);
+      m_leftWinParent.createPaddedChild(topHeight, 0, m_childScreenOffset);
 
   // 3. Right pane (parent border + padded child)
   m_rightWinParent =
-      createWindow(middleHeight, rightWidth, topHeight, leftWidth);
-  m_rightWin = createPaddedChild(m_rightWinParent, topHeight, leftWidth,
-                                 m_childScreenOffset);
+      WindowBox::create(middleHeight, rightWidth, topHeight, leftWidth);
+  m_rightWin = m_rightWinParent.createPaddedChild(topHeight, leftWidth,
+                                                  m_childScreenOffset);
 }
 void UI::updateLayout() {
   getmaxyx(stdscr, m_screenHeight, m_screenWidth);
@@ -257,50 +247,39 @@ void UI::drawTopControls() {
   }
 }
 void UI::drawPayload() {
-  const auto *selected = m_topics.selectedNode();
-  if (selected == nullptr)
+  const TopicTree::TopicNode *selected = m_topics.selectedNode();
+  if (selected == nullptr) {
     return;
-
-  const int col = 1;
-  const int maxRows = m_rightWin.height - 1;
-  const int maxCols = m_rightWin.width - col - 1;
-  if (maxRows <= 0 || maxCols <= 0)
-    return;
-
-  auto drawLines = [&](const auto &lines, int startRow) {
-    int displayRow = startRow;
-    for (size_t i = 0; i < lines.size() && displayRow < maxRows; i++) {
-      const std::string &line = lines[i];
-      if (line.empty()) {
-        displayRow++;
-        continue;
-      }
-      size_t pos = 0;
-      while (pos < line.size() && displayRow < maxRows) {
-        size_t chunkLen =
-            std::min(static_cast<size_t>(maxCols), line.size() - pos);
-        mvwaddnstr(m_rightWin.win, displayRow, col, line.c_str() + pos,
-                   static_cast<int>(chunkLen));
-        displayRow++;
-        pos += chunkLen;
-      }
-    }
-  };
-
-  if (m_topics.maxLogSize() > 1 && selected->log && selected->log->size() > 0) {
-    drawLines(*selected->log, 0);
-  } else if (!selected->payload.empty()) {
-    int startRow = 0;
-    if (selected->lastTimestamp != std::chrono::system_clock::time_point{} &&
-        maxRows > 0) {
-      std::string header =
-          "Last update: " + TopicTree::formatTimestamp(selected->lastTimestamp);
-      mvwaddnstr(m_rightWin.win, 0, col, header.c_str(), maxCols);
-      startRow = 1;
-    }
-    std::vector<std::string> payloadLines = formatPayload(selected->payload);
-    drawLines(payloadLines, startRow);
   }
+
+  constexpr int Col = 1;
+  const int maxRows = m_rightWin.height - 1;
+  const int maxCols = m_rightWin.width - Col - 1;
+  if (maxRows <= 0 || maxCols <= 0) {
+    return;
+  }
+
+  // 1. History log mode
+  if (m_topics.maxLogSize() > 1 && selected->log && selected->log->size() > 0) {
+    drawWrappedLines(m_rightWin.win, *selected->log, 0, maxRows, maxCols);
+    return;
+  }
+
+  // 2. Single latest payload mode
+  if (selected->payload.empty()) {
+    return;
+  }
+
+  int startRow = 0;
+  if (selected->lastTimestamp != std::chrono::system_clock::time_point{}) {
+    std::string header =
+        "Last update: " + TopicTree::formatTimestamp(selected->lastTimestamp);
+    mvwaddnstr(m_rightWin.win, 0, Col, header.c_str(), maxCols);
+    startRow = 1;
+  }
+
+  std::vector<std::string> payloadLines = formatPayload(selected->payload);
+  drawWrappedLines(m_rightWin.win, payloadLines, startRow, maxRows, maxCols);
 }
 void UI::drawMetrics() {
   int yPos = 1;
@@ -377,7 +356,9 @@ void UI::drawUI() {
   }
 }
 void UI::displayError(const std::string &msg) const {
-  WindowBox popup = createCenteredPopup(3, static_cast<int>(msg.length()) + 4);
+  WindowBox popup = WindowBox::createCenteredPopup(
+      3, static_cast<int>(msg.length()) + 4, m_screenHeight, m_screenWidth);
+
   popup.drawFrame();
   popup.blink(TxtError, ColorPairs::WhiteAndRed);
   mvwprintw(popup.win, 1, 2, "%s", msg.c_str());
@@ -390,8 +371,10 @@ void UI::displayError(const std::string &msg) const {
 void UI::displayHelp() const {
   constexpr std::size_t maxLen =
       std::ranges::max(HelpLines, {}, &std::string_view::size).size();
-  WindowBox popup = createCenteredPopup(static_cast<int>(HelpLines.size()) + 2,
-                                        static_cast<int>(maxLen) + 4);
+  WindowBox popup = WindowBox::createCenteredPopup(
+      static_cast<int>(HelpLines.size()) + 2, static_cast<int>(maxLen) + 4,
+      m_screenHeight, m_screenWidth);
+
   popup.drawFrame("Help");
   for (std::size_t i = 0; i < HelpLines.size(); ++i) {
     mvwprintw(popup.win, static_cast<int>(i) + 1, 2, "%.*s",
@@ -405,8 +388,9 @@ void UI::displayHelp() const {
 }
 bool UI::stringInputPopup(std::string_view title, std::string &editStr,
                           bool numeric) {
-  WindowBox popup =
-      createCenteredPopup(StringPopupWin::Height, StringPopupWin::MaxWidth);
+  WindowBox popup = WindowBox::createCenteredPopup(
+      StringPopupWin::Height, StringPopupWin::MaxWidth, m_screenHeight,
+      m_screenWidth);
   std::string newString = editStr;
   auto drawPopup = [&]() {
     popup.drawFrame(title);
@@ -724,3 +708,4 @@ void UI::run() {
     std::this_thread::sleep_for(std::chrono::milliseconds(ThreadSleep));
   }
 }
+} // namespace ui
