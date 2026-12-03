@@ -19,6 +19,7 @@ enum class CmdType : std::uint8_t {
   CmdConnect,
   CmdDisconnect,
   CmdQuit,
+  CmdSave,
 };
 
 using CommandPayload = std::variant<std::monostate, std::string, int, bool>;

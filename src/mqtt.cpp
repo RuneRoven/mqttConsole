@@ -67,6 +67,9 @@ void MqttClient::run() {
       case cmd::CmdType::CmdDisconnect:
         MqttClient::disconnect();
         break;
+      case cmd::CmdType::CmdSave:
+        m_cfg.saveToFile("client_config.json");
+        break;
       case cmd::CmdType::CmdQuit:
         MqttClient::disconnect();
         m_running = false;

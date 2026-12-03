@@ -3,6 +3,7 @@
 #include "data.hpp"
 #include "json.hpp"
 #include "metrics.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <mqtt/client.h>
@@ -90,6 +91,28 @@ private:
                   << "\nUsing defaults.\n";
       }
       return cfg;
+    }
+    bool saveToFile(const std::string &path) const {
+      std::map<std::string, json::JsonValue> obj;
+      obj["server"] = json::JsonValue(server);
+      obj["port"] = json::JsonValue(port);
+      obj["clientId"] = json::JsonValue(clientId);
+      obj["username"] = json::JsonValue(username);
+      obj["password"] = json::JsonValue(password);
+
+      std::vector<json::JsonValue> topicArr;
+      topicArr.reserve(topics.size());
+      for (const auto &topic : topics) {
+        topicArr.emplace_back(topic);
+      }
+      obj["topics"] = json::JsonValue(std::move(topicArr));
+
+      std::ofstream ofs(path);
+      if (!ofs.is_open()) {
+        return false;
+      }
+      ofs << json::JsonValue(std::move(obj)).dump(2) << '\n';
+      return ofs.good();
     }
   };
   ClientConfig m_cfg;

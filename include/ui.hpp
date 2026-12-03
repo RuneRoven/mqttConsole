@@ -26,6 +26,9 @@ private:
     WhiteAndRed = 6,
     BlackAndYellow = 7,
     GreenAndWhite = 8,
+    GreenAndBlack = 9,
+    WhiteAndGreen = 10,
+    YellowAndBlack = 11,
   };
 
   enum WinProps : std::uint8_t {
@@ -33,20 +36,17 @@ private:
     WinLeftWidthMin = 20,
     WinLeftWidthMax = 80,
     WinBottomHeightMin = 10,
-    NTopControls = 15,
+    NTopControls = 16,
     DesiredTopHeight = 5,
     DesiredBottomHeight = 3,
     InitRatio = 30,
   };
-
   enum StringPopupWin : std::uint8_t {
     Height = 3,
     MaxWidth = 40,
     Margin = 4,
   };
-
   enum SelectedWindow : std::uint8_t { TOP, LEFT, RIGHT };
-
   enum TopControlKeys : std::uint8_t {
     Connect,
     Address,
@@ -61,18 +61,17 @@ private:
     ClientIDStr,
     LogLimit,
     LogLimitStr,
+    Save,
     Quit,
     Help,
     NControls, // Always last, for counting
   };
-
   struct TopControl {
     std::string text;
     bool selectable;
     int y, x;
     TopControlKeys key;
   };
-
   std::array<TopControl, WinProps::NTopControls> m_topControls = {
       {
           {
@@ -167,6 +166,13 @@ private:
               .key = TopControlKeys::LogLimitStr,
           },
           {
+              .text = "Save conf",
+              .selectable = true,
+              .y = 0,
+              .x = 0,
+              .key = TopControlKeys::Save,
+          },
+          {
               .text = "Quit",
               .selectable = true,
               .y = 0,
@@ -182,7 +188,6 @@ private:
           },
       },
   };
-
   int m_currentTopControl = TopControlKeys::Connect;
 
   // Dependencies

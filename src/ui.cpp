@@ -98,11 +98,15 @@ void UI::initColors() {
   start_color();
   use_default_colors();
   // pair index, text color, background color
+  init_pair(ColorPairs::DefaultColor, COLOR_WHITE, COLOR_BLACK);
   init_pair(ColorPairs::WhiteAndMagenta, COLOR_WHITE, COLOR_MAGENTA);
   init_pair(ColorPairs::BlackAndGreen, COLOR_BLACK, COLOR_GREEN);
   init_pair(ColorPairs::GreenAndWhite, COLOR_GREEN, COLOR_WHITE);
+  init_pair(ColorPairs::WhiteAndGreen, COLOR_WHITE, COLOR_GREEN);
   init_pair(ColorPairs::WhiteAndRed, COLOR_WHITE, COLOR_RED);
   init_pair(ColorPairs::BlackAndYellow, COLOR_BLACK, COLOR_YELLOW);
+  init_pair(ColorPairs::GreenAndBlack, COLOR_GREEN, COLOR_BLACK);
+  init_pair(ColorPairs::YellowAndBlack, COLOR_YELLOW, COLOR_BLACK);
 }
 void UI::destroyWindows() {
   // Always destroy inner child windows before their parent border windows
@@ -175,7 +179,7 @@ void UI::updateLayout() {
 }
 void UI::drawTitles() {
   if (m_connected)
-    m_topWin.draw(TxtConnected, ColorPairs::GreenAndWhite);
+    m_topWin.draw(TxtConnected, ColorPairs::BlackAndGreen);
   else
     m_topWin.draw(TxtDisconnected, ColorPairs::DefaultColor);
   m_leftWinParent.draw(TxtTopics);
@@ -189,7 +193,7 @@ void UI::drawTitles() {
   switch (m_selectedWindow) {
   case SelectedWindow::TOP:
     if (m_connected)
-      m_topWin.draw(TxtConnected, ColorPairs::BlackAndGreen);
+      m_topWin.marked(TxtConnected, ColorPairs::WhiteAndGreen);
     else
       m_topWin.marked(TxtDisconnected, ColorPairs::DefaultColor);
     break;
@@ -240,7 +244,7 @@ void UI::drawTopControls() {
         .text = m_topControls[i].text.c_str(),
     }; // set the correct text to the element
     if (i == m_currentTopControl && m_selectedWindow == SelectedWindow::TOP) {
-      m_topWin.marked(menuItem, ColorPairs::BlackAndYellow);
+      m_topWin.draw(menuItem, ColorPairs::BlackAndYellow);
     } else {
       m_topWin.drawText(menuItem);
     }
@@ -473,6 +477,9 @@ void UI::activateTopControl() {
     break;
   case TopControlKeys::LogLimit:
     editLogLimit();
+    break;
+  case TopControlKeys::Save:
+    m_uiToMqttQueue.send(cmd::CmdType::CmdSave);
     break;
   case TopControlKeys::Quit:
     m_running = false;

@@ -2,6 +2,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -9,6 +10,45 @@
 #include <string_view>
 #include <vector>
 namespace json {
+inline std::string escapeString(std::string_view input) {
+  std::string out;
+  out.reserve(input.size() + 2);
+  out += '"';
+  for (unsigned char c : input) {
+    switch (c) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\b':
+      out += "\\b";
+      break;
+    case '\f':
+      out += "\\f";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    case '\r':
+      out += "\\r";
+      break;
+    case '\t':
+      out += "\\t";
+      break;
+    default:
+      if (c < 0x20) {
+        out += std::format("\\u{:04x}", c);
+      } else {
+        out += static_cast<char>(c);
+      }
+      break;
+    }
+  }
+  out += '"';
+  return out;
+}
 class JsonValue {
 public:
   enum class Type : std::uint8_t { Null, Bool, Number, String, Array, Object };
@@ -26,11 +66,9 @@ public:
   bool isString() const { return type == Type::String; }
   bool isArray() const { return type == Type::Array; }
   bool isObject() const { return type == Type::Object; }
-
   bool contains(const std::string &key) const {
     return isObject() && objVal.find(key) != objVal.end();
   }
-
   // throws if this isn't an object, or if the key is missing
   const JsonValue &at(const std::string &key) const {
     if (!isObject())
@@ -40,25 +78,21 @@ public:
       throw std::out_of_range("JsonValue::at: key not found: " + key);
     return jsonKey->second;
   }
-
   std::string getString() const {
     if (!isString())
       throw std::runtime_error("JsonValue: expected a string");
     return strVal;
   }
-
   double getNumber() const {
     if (!isNumber())
       throw std::runtime_error("JsonValue: expected a number");
     return numVal;
   }
-
   bool getBool() const {
     if (!isBool())
       throw std::runtime_error("JsonValue: expected a bool");
     return boolVal;
   }
-
   std::vector<std::string> getStringArray() const {
     if (!isArray())
       throw std::runtime_error("JsonValue: expected an array");
@@ -68,6 +102,76 @@ public:
       out.push_back(val.getString());
     return out;
   }
+  JsonValue() = default;
+  explicit JsonValue(bool b) : type(Type::Bool), boolVal(b) {}
+  explicit JsonValue(double n) : type(Type::Number), numVal(n) {}
+  explicit JsonValue(std::string s)
+      : type(Type::String), strVal(std::move(s)) {}
+  explicit JsonValue(std::string_view s) : type(Type::String), strVal(s) {}
+  explicit JsonValue(const char *s) : type(Type::String), strVal(s) {}
+  explicit JsonValue(std::vector<JsonValue> arr)
+      : type(Type::Array), arrVal(std::move(arr)) {}
+  explicit JsonValue(std::map<std::string, JsonValue> obj)
+      : type(Type::Object), objVal(std::move(obj)) {}
+
+  std::string dump(std::size_t indent = 2, std::size_t depth = 0) const {
+    switch (type) {
+    case Type::Null:
+      return "null";
+    case Type::Bool:
+      return boolVal ? "true" : "false";
+    case Type::Number:
+      return std::format("{}", numVal);
+    case Type::String:
+      return escapeString(strVal);
+    case Type::Array: {
+      if (arrVal.empty())
+        return "[]";
+      std::string out = "[";
+      for (std::size_t i = 0; i < arrVal.size(); ++i) {
+        if (i > 0)
+          out += ',';
+        if (indent > 0) {
+          out += '\n';
+          out.append((depth + 1) * indent, ' ');
+        }
+        out += arrVal[i].dump(indent, depth + 1);
+      }
+      if (indent > 0) {
+        out += '\n';
+        out.append(depth * indent, ' ');
+      }
+      out += ']';
+      return out;
+    }
+    case Type::Object: {
+      if (objVal.empty())
+        return "{}";
+      std::string out = "{";
+      bool first = true;
+      for (const auto &[key, val] : objVal) {
+        if (!first)
+          out += ',';
+        first = false;
+        if (indent > 0) {
+          out += '\n';
+          out.append((depth + 1) * indent, ' ');
+        }
+        out += escapeString(key);
+        out += (indent > 0) ? ": " : ":";
+        out += val.dump(indent, depth + 1);
+      }
+      if (indent > 0) {
+        out += '\n';
+        out.append(depth * indent, ' ');
+      }
+      out += '}';
+      return out;
+    }
+    }
+    return "null";
+  }
+
   template <typename T> T get() const;
 };
 template <> inline std::string JsonValue::get<std::string>() const {
@@ -80,9 +184,7 @@ inline std::vector<std::string>
 JsonValue::get<std::vector<std::string>>() const {
   return getStringArray();
 }
-
 namespace detail {
-
 // Recursive-descent JSON parser shared by isValidJson() and
 // tryPrettyPrintJson(). Prettify is a compile-time flag: every
 // `if constexpr (Prettify)` branch is resolved at compile time, so
