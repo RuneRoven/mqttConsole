@@ -1,21 +1,19 @@
-#include <thread>
-#include "ui.h"
-#include "cmd.h"
-#include <memory>
+#include "cmd.hpp"
+#include "data.hpp"
+#include "mqtt.hpp"
+#include "ui.hpp"
 #include <mqtt/client.h>
-#include "mqtt.h"
-#include "data.h"
+#include <thread>
 
 int main() {
-    cmd::CommandQueue uiToMqttQueue;
-    cmd::CommandQueue mqttToUiQueue;
-    SharedData shared;
-    MqttClient mqttClient(uiToMqttQueue, mqttToUiQueue, shared);
-    UI ui(uiToMqttQueue, mqttToUiQueue, shared);
-    std::thread mqttThread([&mqttClient] { mqttClient.run(); });
-    std::thread uiThread([&ui] { ui.run(); });
-    uiThread.join();
-    mqttThread.join();
-    return 0;
+  cmd::CommandQueue uiToMqttQueue;
+  cmd::CommandQueue mqttToUiQueue;
+  SharedData shared;
+  MqttClient mqttClient(uiToMqttQueue, mqttToUiQueue, shared);
+  ui::UI mqttUi(uiToMqttQueue, mqttToUiQueue, shared, mqttClient.cpuMeter);
+  std::thread mqttThread([&mqttClient] { mqttClient.run(); });
+  std::thread uiThread([&mqttUi] { mqttUi.run(); });
+  uiThread.join();
+  mqttThread.join();
+  return 0;
 }
-

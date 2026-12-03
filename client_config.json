@@ -1,5 +1,5 @@
 {
-  "server": "tcp://192.168.3.22",
+  "server": "tcp://192.168.3.13",
   "port": "1883",
   "clientId": "mqtt_terminal",
   "username": "",

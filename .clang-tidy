@@ -1,0 +1,84 @@
+# .clang-tidy
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  -cert-err58-cpp,
+  modernize-*,
+  performance-*,
+  readability-*,
+  -modernize-use-trailing-return-type,
+  -readability-braces-around-statements
+
+WarningsAsErrors: 'bugprone-*,performance-*'
+
+# Without this, clangd/clang-tidy only checks the .cpp file being compiled,
+# not headers it includes — scoped to src/include so vendored or fetched
+# headers (Paho, Catch2, _deps/ in the build dir) are never pulled in.
+HeaderFilterRegex: '.*/(src|include)/.*\.(h|hpp)$'
+
+CheckOptions:
+  # --- Types ---
+  - key:             readability-identifier-naming.ClassCase
+    value:           CamelCase
+  - key:             readability-identifier-naming.StructCase
+    value:           CamelCase
+  - key:             readability-identifier-naming.EnumCase
+    value:           CamelCase
+  - key:             readability-identifier-naming.EnumConstantCase
+    value:           CamelCase
+
+  # --- Functions / parameters ---
+  - key:             readability-identifier-naming.FunctionCase
+    value:           camelBack
+  - key:             readability-identifier-naming.ParameterCase
+    value:           camelBack
+
+  # --- Namespaces ---
+  - key:             readability-identifier-naming.NamespaceCase
+    value:           lower_case
+
+  # --- Macros ---
+  - key:             readability-identifier-naming.MacroDefinitionCase
+    value:           UPPER_CASE
+
+  # --- Local variables (loops, function bodies) ---
+  - key:             readability-identifier-naming.VariableCase
+    value:           camelBack
+  - key:             readability-identifier-naming.LocalVariableCase
+    value:           camelBack
+
+  # --- Global variables (g_ prefix + camelCase) ---
+  - key:             readability-identifier-naming.GlobalVariablePrefix
+    value:           g_
+  - key:             readability-identifier-naming.GlobalVariableCase
+    value:           camelBack
+
+  # --- Private members (m_ prefix + camelCase) ---
+  - key:             readability-identifier-naming.PrivateMemberPrefix
+    value:           m_
+  - key:             readability-identifier-naming.PrivateMemberCase
+    value:           camelBack
+
+  # --- Constants (e.g. MAX_LOG_SIZE) ---
+  - key:             readability-identifier-naming.ConstantCase
+    value:           UPPER_CASE
+  - key:             readability-identifier-naming.ConstexprVariableCase
+    value:           CamelCase
+  - key:             readability-identifier-naming.ConstantStructuredBindingCase
+    value:           camelBack
+  - key:             readability-identifier-naming.LocalConstantCase
+    value:           camelBack
+
+  # --- Structured bindings (C++17) ---
+  - key:             readability-identifier-naming.StructuredBindingCase
+    value:           camelBack
+
+  # --- Allow common short names for loop counters ---
+  - key:             readability-identifier-length.IgnoredLoopCounterNames
+    value:           '^[ijk_]$'
+
+  # --- Allow _ from function returns ---
+  - key:             readability-identifier-length.IgnoredVariableNames
+    value:           '_'
